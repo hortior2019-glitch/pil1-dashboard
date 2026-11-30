@@ -1754,6 +1754,9 @@ tr.voz-foco{box-shadow:none;background:var(--gold-l);outline:2px solid var(--gol
 #panel-vehiculos .gps-card-blq>span{display:block;font-size:13px;font-weight:700;color:#5b625e;margin-bottom:4px}
 #panel-vehiculos .gps-card-blq .gps-blq{max-width:none}
 #gps-mapa-modal .gps-mm-lista .h{display:flex;align-items:center;gap:8px}
+#gps-mapa-modal .gps-mm-lista .gps-rec-n{flex:none;display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;color:#fff;font-style:normal;font-size:12px;font-weight:800}
+.gps-rec-num span{display:grid;place-items:center;width:24px;height:24px;box-sizing:border-box;border-radius:50%;border:2px solid #fff;color:#fff;font:800 12px/1 'Source Sans 3',sans-serif;box-shadow:0 1px 3px rgba(0,0,0,.35)}
+.gps-rec-num{background:none;border:none}
 #gps-mapa-modal .gps-mm-lista .h em{font-style:normal;font-size:12px;font-weight:700;color:#fff;padding:1px 7px;border-radius:999px}
 #gps-mapa-modal .gps-mm-lista li.par{background:#fafbfa}
 #gps-mapa-modal .gps-mm-lista .d,#gps-mapa-modal .gps-mm-res .d{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:13px;color:#5b625e}
@@ -18100,6 +18103,7 @@ let _vehConductores  = [];   // catalogo de conductores, con foto opcional
 let _vehOperaciones  = [];   // catalogo propio de operaciones de esta pestaña
 let _vehProgramacion = [];   // fecha + conductor + operacion + observaciones, por placa
 let _vehDocumentos   = [];   // PDFs con titulo, por placa
+let _vehCostos       = [];   // costos generales (no mantenimiento), por placa
 
 // Dias de anticipacion con los que se avisa un vencimiento (en rojo)
 const VEH_DIAS_ALERTA = 7;
@@ -18239,6 +18243,7 @@ async function _cargarVehiculosImpl(forzar, silencioso) {
     _vehOperaciones  = Array.isArray(d.operaciones)    ? d.operaciones    : [];
     _vehProgramacion = Array.isArray(d.programaciones) ? d.programaciones : [];
     _vehDocumentos   = Array.isArray(d.documentos)     ? d.documentos     : [];
+    _vehCostos       = Array.isArray(d.costos)         ? d.costos         : [];
     _vehiculosCargados = true;
   } else if (silencioso) {
     return;   // falló en segundo plano: se deja lo que se ve y se reintenta luego
@@ -19479,19 +19484,22 @@ function _gpsColor(pl){
   return _GPS_COLORES[(i < 0 ? 0 : i) % _GPS_COLORES.length];
 }
 
-/* Anillo del tiempo encendido: movimiento, ralentí y detenido. */
-function _gpsAnillo(mov, ral, det){
-  var tot = mov + ral + det;
-  if (!tot) return '<div class="gps-anillo-vacio">—</div>';
+/* Anillo del tiempo: movimiento, ralentí y detenido; con 'apag' (ficha de
+   cada vehículo) también el apagado. El % del centro es siempre el ralentí
+   sobre el tiempo encendido. */
+function _gpsAnillo(mov, ral, det, apag){
+  apag = apag > 0 ? apag : 0;
+  var enc = mov + ral + det, tot = enc + apag;
+  if (!enc) return '<div class="gps-anillo-vacio">—</div>';
   var R = 34, C = 2 * Math.PI * R, ac = 0;
   var arco = function(v, col){
     var l = v / tot * C, s = '<circle r="' + R + '" cx="45" cy="45" fill="none" stroke="' + col + '" stroke-width="12"' +
       ' stroke-dasharray="' + l.toFixed(2) + ' ' + (C - l).toFixed(2) + '" stroke-dashoffset="' + (-ac).toFixed(2) + '"/>';
     ac += l; return s;
   };
-  return '<svg class="gps-anillo" viewBox="0 0 90 90" role="img" aria-label="Ralentí ' + Math.round(ral / tot * 100) + '% del tiempo encendido">' +
-    '<g transform="rotate(-90 45 45)">' + arco(mov, _GPS_EST.m.c) + arco(ral, _GPS_EST.r.c) + arco(det, _GPS_EST.d.c) + '</g>' +
-    '<text x="45" y="44" text-anchor="middle" class="v">' + Math.round(ral / tot * 100) + '%</text>' +
+  return '<svg class="gps-anillo" viewBox="0 0 90 90" role="img" aria-label="Ralentí ' + Math.round(ral / enc * 100) + '% del tiempo encendido">' +
+    '<g transform="rotate(-90 45 45)">' + arco(mov, _GPS_EST.m.c) + arco(ral, _GPS_EST.r.c) + arco(det, _GPS_EST.d.c) + (apag ? arco(apag, '#5b625e') : '') + '</g>' +
+    '<text x="45" y="44" text-anchor="middle" class="v">' + Math.round(ral / enc * 100) + '%</text>' +
     '<text x="45" y="58" text-anchor="middle" class="e">ralentí</text></svg>';
 }
 
@@ -19599,7 +19607,7 @@ function _gpsCajaHTML(){
           f.al.map(function(a){ return '<span class="gps-chip">' + a + '</span>'; }).join('') + '</div>' : '') +
         (conRuta ? '<div class="gps-card-mapa" data-pl="' + f.pl + '" title="Ver el recorrido completo"><div class="gps-card-mapa-v"><span class="spinner"></span> Cargando mapa…</div></div>' +
                    '<div class="gps-card-ext" data-h0="' + _flEsc(x.primer || '') + '" data-h1="' + _flEsc(x.ultimo || '') + '"></div>' : '') +
-        '<div class="gps-card-mid">' + _gpsAnillo(x.hMov, x.hRal, x.hDet || 0) +
+        '<div class="gps-card-mid">' + _gpsAnillo(x.hMov, x.hRal, x.hDet || 0, x.hApag || 0) +
           '<ul>' +
             '<li><i style="background:' + _GPS_EST.m.c + '"></i>Movimiento<b>' + _gpsDur(x.hMov) + '</b></li>' +
             '<li><i style="background:' + _GPS_EST.r.c + '"></i>Ralentí<b>' + _gpsDur(x.hRal) + '</b></li>' +
@@ -20149,18 +20157,52 @@ function _gpsListaHTML(){
       ' · <b>' + String(Math.round(km * 10) / 10).replace('.', ',') + '</b> km · ' + d.recs[0].inicio + ' a ' + d.recs[d.recs.length - 1].fin_ + '</div>' +
       _gpsDesHTML(tot) + '</div>' +
     '<ol class="gps-mm-lista">' + d.recs.map(function(r, i){
-      var sel = d.sel === i ? ' sel' : '', col = _GPS_TONO[r.estado] || '#8a948e';
-      var cab = '<span class="h">' + r.inicio + ' – ' + r.fin_ + '<em style="background:' + col + (r.estado === 'Sin reporte' ? ';color:#15201a' : '') + '">' +
-        (r.tipo === 'recorrido' ? 'Recorrido' : r.estado) + '</em></span>';
+      var sel = d.sel === i ? ' sel' : '', kr = r.tipo === 'recorrido' ? _gpsColRec(d, i) : null;
+      var col = kr ? kr.c : (_GPS_TONO[r.estado] || '#8a948e');
+      var cab = '<span class="h">' + (kr ? '<i class="gps-rec-n" style="background:' + kr.c + '">' + kr.n + '</i>' : '') +
+        r.inicio + ' – ' + r.fin_ + '<em style="background:' + col + (r.estado === 'Sin reporte' ? ';color:#15201a' : '') + '">' +
+        (kr ? 'Recorrido ' + kr.n : r.estado) + '</em></span>';
       if (r.tipo === 'parada') return '<li class="par' + sel + '" style="border-left-color:' + col + '" onclick="_gpsVerTramo(' + i + ')">' + cab +
         '<span class="t">' + _gpsDur(r.minutos / 60) + ' quieto</span>' +
         (r.lat0 != null ? '<span class="l">' + _gpsNomLugar(r.desde) + '</span>' : '') + _gpsDesHTML(r.des) + '</li>';
-      return '<li class="rec' + sel + '" onclick="_gpsVerTramo(' + i + ')">' + cab +
+      return '<li class="rec' + sel + '" style="border-left-color:' + col + '" onclick="_gpsVerTramo(' + i + ')">' + cab +
         '<span class="t">' + _gpsDur(r.minutos / 60) + ' · ' + String(r.km).replace('.', ',') + ' km · máx ' + r.velMax + ' km/h</span>' +
         '<span class="l">' + _gpsNomLugar(r.desde) + ' → ' + _gpsNomLugar(r.hasta) + '</span>' + _gpsDesHTML(r.des) + '</li>';
     }).join('') + '</ol>';
 }
 function _gpsPintarLista(){ var c = document.getElementById('gps-mm-lista'); if (c && _gpsDet) c.innerHTML = _gpsListaHTML(); }
+
+/* Cada recorrido del día con su color y su número: el mismo en el mapa
+   (línea y marca al inicio) y en la lista, para ubicarlo de un vistazo.
+   Sin verde ni rojo (inicio y fin) ni naranja/gris (ralentí, detenido). */
+var _GPS_REC_COL = ['#1a73e8', '#8e24aa', '#00897b', '#e8457a', '#3949ab', '#7a5230', '#0097a7', '#9e9d24'];
+function _gpsColRec(d, i){
+  var n = 0;
+  for (var k = 0; k < i; k++) if (d.recs[k].tipo === 'recorrido') n++;
+  return { n: n + 1, c: _GPS_REC_COL[n % _GPS_REC_COL.length] };
+}
+function _gpsPtsRec(d, r){
+  return d.ruta.filter(function(p){ return p[2] >= r.ini - 1 && p[2] <= r.fin; }).map(function(p){ return [p[0], p[1]]; });
+}
+function _gpsPintarRecs(){
+  var d = _gpsDet; if (!d || !_gpsMapa) return;
+  if (d.capaRecs) _gpsMapa.removeLayer(d.capaRecs);
+  var capas = [];
+  d.recs.forEach(function(r, i){
+    if (r.tipo !== 'recorrido') return;
+    var pts = _gpsPtsRec(d, r); if (pts.length < 2) return;
+    var k = _gpsColRec(d, i), ir = function(){ _gpsVerTramo(i); };
+    capas.push(L.polyline(pts, { color: k.c, weight: 5, opacity: .95 }).on('click', ir));
+    capas.push(L.marker(pts[0], { icon: L.divIcon({ className: 'gps-rec-num', html: '<span style="background:' + k.c + '">' + k.n + '</span>',
+      iconSize: [24, 24], iconAnchor: [12, 12] }), title: 'Recorrido ' + k.n + ' · ' + r.inicio + '–' + r.fin_ }).on('click', ir));
+  });
+  d.capaRecs = L.featureGroup(capas).addTo(_gpsMapa);
+}
+function _gpsAtenuar(op){
+  var d = _gpsDet; if (!d) return;
+  if (d.capaRuta) d.capaRuta.setStyle({ opacity: op });
+  if (d.capaRecs) d.capaRecs.setStyle({ opacity: op });
+}
 
 /* Resalta un recorrido (o una parada) en el mapa. */
 function _gpsVerTramo(i){
@@ -20168,21 +20210,21 @@ function _gpsVerTramo(i){
   d.sel = d.sel === i ? -1 : i;
   if (d.capaSel) { _gpsMapa.removeLayer(d.capaSel); d.capaSel = null; }
   _gpsPintarLista();
-  if (d.sel < 0) { d.capaRuta.setStyle({ opacity: .95 }); _gpsMapa.fitBounds(d.limites); return; }
+  if (d.sel < 0) { _gpsAtenuar(.95); _gpsMapa.fitBounds(d.limites); return; }
   var r = d.recs[i];
   if (r.tipo === 'parada') {
-    d.capaRuta.setStyle({ opacity: .95 });
+    _gpsAtenuar(.95);
     if (r.lat0 == null) return;
     d.capaSel = L.circleMarker([r.lat0, r.lon0], { radius: 14, color: '#d9922b', weight: 4, fill: false }).addTo(_gpsMapa);
     _gpsMapa.setView([r.lat0, r.lon0], Math.max(_gpsMapa.getZoom(), 16));
     return;
   }
-  var pts = d.ruta.filter(function(p){ return p[2] >= r.ini - 1 && p[2] <= r.fin; }).map(function(p){ return [p[0], p[1]]; });
+  var pts = _gpsPtsRec(d, r);
   if (pts.length < 2) return;
-  d.capaRuta.setStyle({ opacity: .3 });
+  _gpsAtenuar(.3);
   d.capaSel = L.layerGroup([
     L.polyline(pts, { color: '#ffffff', weight: 10, opacity: 1 }),
-    L.polyline(pts, { color: '#0b57d0', weight: 6, opacity: 1 })
+    L.polyline(pts, { color: _gpsColRec(d, i).c, weight: 7, opacity: 1 })
   ]).addTo(_gpsMapa);
   _gpsMapa.fitBounds(L.latLngBounds(pts).pad(0.2));
 }
@@ -20262,7 +20304,7 @@ function _gpsRecalcularDet(guardar){
   var d = _gpsDet; if (!d) return;
   d.recs = _gpsRecorridos(d.ruta, d.segs); d.sel = -1;
   if (d.capaSel && _gpsMapa) { _gpsMapa.removeLayer(d.capaSel); d.capaSel = null; }
-  _gpsPintarLugares(); _gpsPintarParadas(); _gpsPintarLista();
+  _gpsPintarLugares(); _gpsPintarRecs(); _gpsPintarParadas(); _gpsPintarLista();
   if (guardar) _gpsGuardarRecs(d.fecha, d.placa, d.recs);
   /* La tabla de afuera muestra los mismos recorridos: se pone al día. */
   var it = _gpsDias.find(function(y){ return y.fecha === d.fecha && _placaNorm(y.placa) === d.placa; });
@@ -20335,7 +20377,7 @@ async function _gpsAbrirMapa(fecha, placa){
   L.control.layers({ 'Mapa': calles, 'Satélite': sat }, null, { collapsed: false }).addTo(_gpsMapa);
 
   var pts = ruta.map(function(p){ return [p[0], p[1]]; });
-  _gpsDet.capaRuta = L.polyline(pts, { color: '#1a73e8', weight: 5, opacity: .95 });
+  _gpsDet.capaRuta = L.polyline(pts, { color: '#9aa39e', weight: 4, opacity: .95 });
   L.polyline(pts, { color: '#ffffff', weight: 8, opacity: .9 }).addTo(_gpsMapa);
   _gpsDet.capaRuta.addTo(_gpsMapa);
   var ex = _gpsExtremos(ruta);
@@ -20348,7 +20390,7 @@ async function _gpsAbrirMapa(fecha, placa){
   var cajaEx = document.getElementById('gps-mm-ext');
   if (cajaEx) cajaEx.innerHTML = _gpsExtremosHTML(ex);
   _gpsDet.capaPer = _gpsPintarPerims(_gpsMapa, true);
-  _gpsPintarLugares(); _gpsPintarParadas(); _gpsPintarLista();
+  _gpsPintarLugares(); _gpsPintarRecs(); _gpsPintarParadas(); _gpsPintarLista();
   var cajaVis = document.getElementById('gps-mm-vis');
   if (cajaVis) cajaVis.innerHTML = _gpsVisitasHTML(fecha, placa) || '<span class="gps-sinruta">Sin entradas a perímetros este día.</span>';
   _gpsMapa.on('click', function(e){
@@ -21654,11 +21696,13 @@ function renderFichaVehiculo(placa) {
 
     <div class="vf-acc">
       <button class="vf-btn pri" onclick="abrirFormMantenimiento('${pl}')">${ICO_VF.mas}Mantenimiento</button>
+      <button class="vf-btn" onclick="abrirFormCostoGeneral('${pl}')">${ICO_VF.mas}Costo general</button>
       <button class="vf-btn" onclick="verHistorialCombustible('${pl}')">${ICO_VF.comb}Historial de tanqueos</button>
       <button class="vf-btn" onclick="verDocumentosVehiculo('${pl}')">${ICO_VF.doc}Documentos (${m.nDocs})</button>
       <button class="vf-btn" onclick="abrirFormKm('${pl}')">${ICO_VF.km}${_uVeh(v) === 'h' ? 'Actualizar horómetro' : 'Actualizar KM'}</button>
       <button class="vf-btn sec" onclick="abrirCalendarioProgramacion('${pl}')">${ICO_VF.cal}Programar</button>
       <button class="vf-btn sec" onclick="verHistorialVehiculo('${pl}')">${ICO_VF.llave}Historial mant. (${m.nMants})</button>
+      <button class="vf-btn sec" onclick="verCostosGenerales('${pl}')">${ICO_VF.barras}Costos generales (${_costosDeVehiculo(v.placa).length})</button>
       <button class="vf-btn sec" onclick="verPreoperacionalesVehiculo('${pl}')">${ICO_VF.lupa}Inspecciones (${m.nInspecciones})</button>
       <button class="vf-btn sec" onclick="abrirFormVehiculo('${pl}')">${ICO_VF.lapiz}Editar</button>
     </div>`;
@@ -24259,6 +24303,153 @@ async function guardarMantenimiento(placa, guardarAsi) {
   _mantFacturaTmp = [];
   _cerrarModalVeh();
   await cargarVehiculos(true);
+}
+
+/* ── COSTO GENERAL ────────────────────────────────────────────────
+   Gasto del vehículo que no es mantenimiento (peajes, lavado, parqueadero,
+   permisos...). Va a su propia hoja (COSTOS_GENERALES) y no se suma a los
+   mantenimientos. Obligatorio: fecha, título, valor, al menos una foto de
+   la labor y al menos una de la factura. */
+let _cgFotosTmp = [], _cgFactTmp = [];
+function _costosDeVehiculo(placa) {
+  return (_vehCostos || []).filter(c => _placaNorm(c.placa) === _placaNorm(placa))
+    .sort((a, b) => String(b.fecha || '').localeCompare(String(a.fecha || '')));
+}
+function abrirFormCostoGeneral(placa) {
+  _cgFotosTmp = []; _cgFactTmp = [];
+  const hoy = new Date();
+  const hoyStr = hoy.getFullYear()+'-'+String(hoy.getMonth()+1).padStart(2,'0')+'-'+String(hoy.getDate()).padStart(2,'0');
+  const et = t => `<label class="vm-et" style="display:block">${t}</label>`;
+  const inp = 'width:100%;box-sizing:border-box;padding:10px 12px;font-size:16px;border:1px solid var(--rule);border-radius:4px;font-family:\'Source Sans 3\',sans-serif';
+  _modalVeh(`
+    <div style="font-family:'Playfair Display',serif;font-size:20px;font-weight:700;color:var(--ink);margin-bottom:4px">Costo general · ${_escVeh(placa)}</div>
+    <div style="font-size:13px;color:var(--ink-l);margin-bottom:16px">Gastos que no son mantenimiento: peajes, lavado, parqueadero, permisos.</div>
+    <div style="display:flex;flex-direction:column;gap:12px">
+      <div id="cg-fecha-caja">${et('Fecha *')}<input id="cg-fecha" type="date" value="${hoyStr}" style="${inp}"></div>
+      <div id="cg-titulo-caja">${et('Título *')}<input id="cg-titulo" placeholder="Ej. Lavado general" style="${inp}"></div>
+      <div>${et('Descripción')}<textarea id="cg-desc" rows="3" placeholder="Detalle del gasto, lugar, proveedor..." style="${inp};resize:vertical"></textarea></div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap">
+        <div id="cg-valor-caja" style="flex:1;min-width:150px">${et('Valor *')}
+          <input id="cg-valor" type="text" inputmode="numeric" autocomplete="off" placeholder="Ej. 85000" style="${inp}"
+            oninput="this.value=this.value.replace(/\\D/g,'');document.getElementById('cg-valor-txt').textContent=this.value?_fmtPesos(parseInt(this.value,10)):'En pesos, solo números.'">
+          <div id="cg-valor-txt" style="font-size:13px;color:var(--ink-l);margin-top:4px">En pesos, solo números.</div>
+        </div>
+        <div style="flex:1;min-width:150px">${et('N.º de factura')}<input id="cg-factura" placeholder="Ej. FV-10482" style="${inp}"></div>
+      </div>
+      <div id="cg-l-caja">${et('Fotos de la labor * (una o varias)')}
+        <input type="file" accept="image/*" multiple onchange="_cgAgregar(this,'l')" style="font-size:14px;width:100%;max-width:100%;box-sizing:border-box">
+        <div id="cg-l-prev" style="margin-top:8px"></div>
+      </div>
+      <div id="cg-f-caja">${et('Fotos de las facturas * (una o varias)')}
+        <input type="file" accept="image/*" multiple onchange="_cgAgregar(this,'f')" style="font-size:14px;width:100%;max-width:100%;box-sizing:border-box">
+        <div id="cg-f-prev" style="margin-top:8px"></div>
+      </div>
+      <div id="cg-error" role="alert" style="display:none;font-size:14px;color:var(--red);font-weight:600"></div>
+    </div>
+    <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:20px;flex-wrap:wrap">
+      <button onclick="_cerrarModalVeh()" style="padding:11px 18px;font-size:12px;font-weight:700;letter-spacing:1px;text-transform:uppercase;background:var(--rule-l);color:var(--ink-m);border:1px solid var(--rule);border-radius:4px;cursor:pointer;font-family:'Source Sans 3',sans-serif">Cancelar</button>
+      <button id="cg-guardar" onclick="guardarCostoGeneral('${_escAttrVeh(placa)}')" style="padding:11px 20px;font-size:12px;font-weight:700;letter-spacing:1px;text-transform:uppercase;background:var(--navy);color:#fff;border:none;border-radius:4px;cursor:pointer;font-family:'Source Sans 3',sans-serif">Guardar</button>
+    </div>`);
+  _cgPintar('l'); _cgPintar('f');
+}
+async function _cgAgregar(input, tipo) {
+  const arr = tipo === 'f' ? _cgFactTmp : _cgFotosTmp;
+  const prev = document.getElementById('cg-' + tipo + '-prev');
+  const files = Array.from(input.files || []);
+  if (prev && files.length) prev.innerHTML = '<div style="font-size:13px;color:var(--ink-l)">Procesando imágenes…</div>';
+  for (const f of files) { const b64 = await _comprimirImagenVeh(f); if (b64) arr.push(b64); }
+  input.value = '';
+  _cgPintar(tipo);
+}
+function _cgPintar(tipo) {
+  const arr = tipo === 'f' ? _cgFactTmp : _cgFotosTmp;
+  const prev = document.getElementById('cg-' + tipo + '-prev');
+  if (!prev) return;
+  if (arr.length) { const c = document.getElementById('cg-' + tipo + '-caja'); if (c) c.classList.remove('vm-falta'); }
+  const nom = tipo === 'f' ? ['factura', 'facturas'] : ['foto', 'fotos'];
+  prev.innerHTML = arr.length
+    ? `<div style="display:flex;flex-wrap:wrap;gap:9px">${arr.map((src, i) => `<div style="position:relative">
+        <img src="${src}" alt="" style="width:92px;height:70px;object-fit:cover;border-radius:4px;border:1px solid var(--rule);display:block">
+        <button type="button" onclick="_cgQuitar('${tipo}',${i})" aria-label="Quitar" style="position:absolute;top:-8px;right:-8px;width:26px;height:26px;border-radius:50%;background:var(--red);color:#fff;border:2px solid var(--white);cursor:pointer;font-size:14px;line-height:1;padding:0;font-weight:700">×</button></div>`).join('')}</div>
+      <div style="font-size:13px;color:var(--ink-m);margin-top:6px;font-weight:600">${arr.length} ${arr.length === 1 ? nom[0] : nom[1]} para subir</div>`
+    : '<div style="font-size:13px;color:var(--ink-l);font-style:italic">Sin fotos todavía.</div>';
+}
+function _cgQuitar(tipo, i) { (tipo === 'f' ? _cgFactTmp : _cgFotosTmp).splice(i, 1); _cgPintar(tipo); }
+
+async function guardarCostoGeneral(placa) {
+  const val = id => ((document.getElementById(id) || {}).value || '').trim();
+  const err = document.getElementById('cg-error');
+  const btn = document.getElementById('cg-guardar');
+  const fecha = val('cg-fecha'), titulo = val('cg-titulo'), valor = parseInt(val('cg-valor'), 10) || 0;
+  const faltan = [];
+  if (!fecha)  faltan.push(['cg-fecha-caja', 'fecha']);
+  if (!titulo) faltan.push(['cg-titulo-caja', 'título']);
+  if (!(valor > 0)) faltan.push(['cg-valor-caja', 'valor']);
+  if (!_cgFotosTmp.length) faltan.push(['cg-l-caja', 'al menos una foto de la labor']);
+  if (!_cgFactTmp.length)  faltan.push(['cg-f-caja', 'al menos una foto de la factura']);
+  document.querySelectorAll('#veh-modal .vm-falta').forEach(el => el.classList.remove('vm-falta'));
+  if (faltan.length) {
+    faltan.forEach(x => { const el = document.getElementById(x[0]); if (el) el.classList.add('vm-falta'); });
+    if (err) { err.textContent = 'Falta: ' + faltan.map(x => x[1]).join(', ') + '.'; err.style.display = 'block'; }
+    const pri = document.getElementById(faltan[0][0]);
+    if (pri) pri.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return;
+  }
+  if (err) err.style.display = 'none';
+  const n = _cgFotosTmp.length + _cgFactTmp.length;
+  if (btn) { btn.disabled = true; btn.textContent = 'Subiendo ' + n + ' foto' + (n !== 1 ? 's' : '') + '...'; }
+  const autor = (window._usuarioActual && _usuarioActual.nombre) || '';
+  const cuerpo = JSON.stringify({ accion: 'guardarCostoGeneral', placa, fecha, titulo, descripcion: val('cg-desc'),
+    valor, factura: val('cg-factura'), fotos: _cgFotosTmp, fotosFactura: _cgFactTmp, autor });
+  /* Fetch directo, sin reintento: guardar escribe y un reintento duplicaría el registro. */
+  let d = null;
+  try {
+    const res = await fetch(VEHICULOS_API, { method: 'POST', redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: cuerpo });
+    const txt = (await res.text() || '').trim();
+    if (txt.startsWith('{')) { try { d = JSON.parse(txt); } catch (e) {} }
+    if (!d) console.error('Costo general: respuesta no válida (' + Math.round(cuerpo.length / 1024) + ' KB):', txt.slice(0, 200));
+  } catch (e) { console.error('Costo general: no se pudo enviar:', e); }
+  if (!d || !d.success) {
+    if (err) {
+      err.textContent = (d && d.error) ? d.error
+        : (d === null && n > 0 ? 'No se pudo guardar. Si son muchas fotos, intente con menos.' : 'No se pudo guardar. Intente de nuevo.');
+      err.style.display = 'block';
+    }
+    if (btn) { btn.disabled = false; btn.textContent = 'Guardar'; }
+    return;
+  }
+  _cgFotosTmp = []; _cgFactTmp = [];
+  _cerrarModalVeh();
+  await cargarVehiculos(true);
+}
+
+function verCostosGenerales(placa) {
+  const lista = _costosDeVehiculo(placa);
+  const total = lista.reduce((s, c) => s + (Number(c.valor) || 0), 0);
+  const tira = (fotos, tit) => fotos.length ? `<div style="display:flex;gap:7px;flex-wrap:wrap;margin-top:6px">
+      ${fotos.map(f => `<img src="${urlFotoDrive(f)}" data-alt="${urlFotoDriveAlt(f)}" alt=""
+          onclick="abrirFotoBaucher('${_escAttrVeh(f)}','${_escAttrVeh(tit)}')"
+          onerror="if(!this.dataset.f2){this.dataset.f2='1';this.src=this.dataset.alt;}else{this.style.display='none';}"
+          style="width:96px;height:72px;object-fit:cover;border-radius:4px;border:1px solid var(--rule);cursor:zoom-in">`).join('')}</div>` : '';
+  const filas = lista.length ? lista.map(c => `
+    <div style="border-left:3px solid var(--navy);background:var(--s2);border-radius:0 4px 4px 0;padding:10px 14px;margin-bottom:10px">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px">
+        <div style="font-size:15px;font-weight:700;color:var(--ink)">${_escVeh(c.titulo || '—')}</div>
+        <div style="font-size:15px;font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums">${_fmtPesos(c.valor)}</div>
+      </div>
+      <div style="font-size:13px;color:var(--ink-l);margin-top:2px">${_fmtFechaVeh(c.fecha)}${c.factura ? ' · Factura ' + _escVeh(c.factura) : ''}${c.autor ? ' · ' + _escVeh(c.autor) : ''}</div>
+      ${c.descripcion ? `<div style="font-size:14px;color:var(--ink-m);margin-top:6px;line-height:1.45">${_escVeh(c.descripcion)}</div>` : ''}
+      ${c.fotos.length ? `<div class="vm-et" style="margin-top:9px">Labor (${c.fotos.length})</div>${tira(c.fotos, c.titulo || '')}` : ''}
+      ${c.fotosFactura.length ? `<div class="vm-et" style="margin-top:9px">Facturas (${c.fotosFactura.length})</div>${tira(c.fotosFactura, 'Factura ' + (c.factura || ''))}` : ''}
+    </div>`).join('')
+    : '<div style="font-size:14px;color:var(--ink-l);font-style:italic;padding:8px 0">Sin costos generales registrados.</div>';
+  _drawerVeh('Costos generales · ' + _escVeh(placa), `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px">
+      <div><div class="vm-et">Total</div><div style="font-size:22px;font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums">${_fmtPesos(total)}</div>
+        <div style="font-size:13px;color:var(--ink-l)">${lista.length} registro${lista.length !== 1 ? 's' : ''}</div></div>
+      <button class="vf-btn pri" onclick="_cerrarDrawerVeh();abrirFormCostoGeneral('${_escAttrVeh(placa)}')" style="padding:10px 14px;font-size:13px;font-weight:700;background:#1a5c35;color:#fff;border:none;border-radius:4px;cursor:pointer">+ Costo general</button>
+    </div>${filas}`);
 }
 
 function verHistorialVehiculo(placa) {
