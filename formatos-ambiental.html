@@ -69,6 +69,17 @@ header .logo{width:60px;height:60px;margin:-6px 0 -6px -2px;filter:drop-shadow(0
 .fmt:active{background:var(--suave)}
 .fmt .cod{font-size:24px;font-weight:800;color:var(--verde);line-height:1.05;letter-spacing:-.3px;font-variant-numeric:tabular-nums}
 .fmt .nom{font-size:16px;font-weight:600;line-height:1.2;margin-top:3px}
+.fmt.docs{border-style:dashed;background:var(--suave)}
+.fmt.docs .cod{font-size:20px}
+.doc{background:var(--tarjeta);border:1px solid var(--borde);border-radius:12px;padding:12px 14px;margin-bottom:10px}
+.doc .cod{font-size:20px;font-weight:800;color:var(--verde);line-height:1.1}
+.doc .nom{font-size:15.5px;font-weight:600;line-height:1.25;margin-top:2px}
+.doc .det{font-size:13px;color:var(--gris);margin-top:2px}
+.archs{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.arch{display:inline-flex;align-items:center;min-height:36px;padding:6px 12px;border:1px solid var(--verde);border-radius:99px;color:var(--verde);font-size:14px;font-weight:600;text-decoration:none;background:var(--tarjeta)}
+.arch:active{background:var(--suave)}
+.sin-arch{font-size:13.5px;color:var(--gris);font-style:italic}
+.nota-docs{font-size:13px;color:var(--gris);margin:6px 2px 14px}
 .fmt .det{font-size:13.5px;color:var(--gris);margin-top:3px}
 .fmt .cuerpo{flex:1;min-width:0}
 .fmt .n{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--verde)}
@@ -117,7 +128,7 @@ header .logo{width:60px;height:60px;margin:-6px 0 -6px -2px;filter:drop-shadow(0
 .linea{display:flex;gap:10px;align-items:center;border:1px solid var(--borde);border-radius:10px;padding:9px 10px;margin-bottom:8px}
 .linea .no{flex:none;width:26px;height:26px;border-radius:50%;background:var(--suave);color:var(--verde);font-weight:700;font-size:13px;display:grid;place-items:center}
 .linea .cuerpo{flex:1;min-width:0}
-.linea .t{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.linea .t{font-weight:600;line-height:1.3;overflow-wrap:anywhere}
 .linea .s{font-size:13px;color:var(--gris);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .linea img{flex:none;width:64px;height:28px;object-fit:contain;background:#fff}
 .linea.falta{border-color:var(--alerta);background:var(--alerta-f)}
@@ -365,20 +376,28 @@ function apiPost(accion, extra, ms){
 /* Lo último que llegó del servidor queda en el teléfono: la app abre al
    instante y se puede consultar sin señal. La definición de los formatos
    (campos, opciones, obligatorios) viene del servicio. */
-var F = [], R = {}, _cargado = null, _cargando = false, _errCarga = '';
-try { var _c = JSON.parse(localStorage.getItem('fa_cache') || 'null'); if(_c){ F = _c.formatos || []; R = _c.registros || {}; _cargado = _c.t || null; } } catch(e) {}
+var F = [], R = {}, D = [], _cargado = null, _cargando = false, _errCarga = '';
+try { var _c = JSON.parse(localStorage.getItem('fa_cache') || 'null'); if(_c){ F = _c.formatos || []; R = _c.registros || {}; D = _c.documentos || []; _cargado = _c.t || null; } } catch(e) {}
 
 function cargar(){
   if(_cargando || !_authToken) return Promise.resolve();
   _cargando = true; _errCarga = '';
+  var cambioDef = false;
   return apiPost('listar', {}, 60000).then(function(j){
     if(j && j.ok){
-      F = j.formatos || []; R = j.registros || {}; _cargado = Date.now();
-      try { localStorage.setItem('fa_cache', JSON.stringify({ formatos: F, registros: R, t: _cargado })); } catch(e) {}
+      /* Si cambió la definición (campos nuevos), un formulario abierto se
+         vuelve a dibujar con la nueva; lo llenado sigue en el borrador. */
+      cambioDef = JSON.stringify(j.formatos || []) !== JSON.stringify(F);
+      F = j.formatos || []; R = j.registros || {}; D = j.documentos || []; _cargado = Date.now();
+      try { localStorage.setItem('fa_cache', JSON.stringify({ formatos: F, registros: R, documentos: D, t: _cargado })); } catch(e) {}
       if(j.migrados) aviso(j.migrados + ' fila(s) migrada(s) quedaron registradas.');
     } else if(j && !j.sinSesion) _errCarga = j.error || 'No se pudo leer.';
   }).catch(function(){ _errCarga = 'Sin conexión con el servidor.'; })
-    .finally(function(){ _cargando = false; if(!_enForm()) ruta(); });
+    .finally(function(){
+      _cargando = false;
+      if(_enForm() && cambioDef && B && _fAct){ try { localStorage.setItem('fa_borr_' + _fAct.cod, JSON.stringify(B)); } catch(e) {} }
+      if(!_enForm() || cambioDef) ruta();
+    });
 }
 function fmt(cod){ for(var i = 0; i < F.length; i++) if(F[i].cod === cod) return F[i]; return null; }
 function regs(cod){ return (R[cod] || []).slice().sort(function(a, b){
@@ -427,6 +446,7 @@ function ruta(){
   limpiarVista();
   var p = location.hash.replace(/^#\/?/, '').split('/');
   window.scrollTo(0, 0);
+  if(p[0] === 'docs') return vistaDocs();
   if(p[0] === 'f' && p[1]){
     var f = fmt(decodeURIComponent(p[1]));
     if(!f){ if(!F.length) return vistaCargando(); return ir('#/'); }
@@ -454,25 +474,68 @@ function vistaInicio(){
   if(!F.length) return vistaCargando();
   var h = '<div class="portada"><span class="logo" role="img" aria-label="Horti Organic"></span><div><div class="emp">Horti Organic</div>' +
     '<div class="area">Gestión Ambiental · Formatos del SGA</div></div></div>' + lineaEstado() + '<div class="fmts">';
-  F.forEach(function(f){
+  porCodigo(F).forEach(function(f){
     var rs = regs(f.cod), ult = rs[0], extra = '';
     if(f.abierta){
-      var ab = rs.filter(function(r){ return r.cab[f.abierta.k] === f.abierta.v; }).length;
-      if(ab) extra = '<span class="chip-al">' + ab + ' ' + esc(f.abierta.v.toLowerCase()) + '</span>';
+      var ab = rs.filter(function(r){ return esAbierta(f, r.cab[f.abierta.k]); }).length;
+      if(ab) extra = '<span class="chip-al">' + ab + ' ' + esc(f.abierta.txt || f.abierta.v.toLowerCase()) + '</span>';
     }
     if(borrador(f.cod)) extra += '<span class="chip-al">borrador</span>';
     h += '<button class="fmt" onclick="ir(\'#/f/' + f.cod + '\')"><div class="cuerpo"><div class="cod">' + esc(f.cod) + '</div>' +
       '<div class="nom">' + esc(f.largo) + '</div><div class="det">' + (ult ? 'Último: ' + fechaTxt(ult.cab.fecha) : 'Sin registros') + extra + '</div></div>' +
       '<div class="n">' + rs.length + '</div></button>';
   });
+  if(D.length) h += '<button class="fmt docs" onclick="ir(\'#/docs\')"><div class="cuerpo"><div class="cod">Documentos SGA</div>' +
+    '<div class="nom">Política, matrices, planes, informes y formatos originales</div></div><div class="n">' + (D.length + F.filter(function(f){ return f.doc; }).length) + '</div></button>';
   $('vista').innerHTML = h + '</div>' + MARCA;
+}
+function porCodigo(l){ return l.slice().sort(function(a, b){ return a.cod < b.cod ? -1 : a.cod > b.cod ? 1 : 0; }); }
+function esAbierta(f, v){ return f.abierta.no ? (v || '') !== f.abierta.no : v === f.abierta.v; }
+function urlDrive(id){ return 'https://drive.google.com/file/d/' + encodeURIComponent(id) + '/view'; }
+function botonesArch(arch){
+  if(!arch || !arch.length) return '<div class="archs"><span class="sin-arch">Sin archivo en Drive</span></div>';
+  return '<div class="archs">' + arch.map(function(a){
+    return '<a class="arch" href="' + urlDrive(a[1]) + '" target="_blank" rel="noopener">' + esc(a[0]) + '</a>';
+  }).join('') + '</div>';
+}
+
+/* ── DOCUMENTOS SGA ── lo que no se diligencia: se abre en Drive. */
+var _buscaDoc = '';
+function vistaDocs(){
+  cab('Documentos SGA', 'Sistema de Gestión Ambiental', '#/');
+  if(!F.length) return vistaCargando();
+  $('vista').innerHTML = '<input class="buscar" id="buscar" type="search" placeholder="Buscar documento o código" value="' + esc(_buscaDoc) + '">' +
+    '<div class="nota-docs">Se abren en Drive (carpeta ISO 14001). Si no abre, pida permiso de lectura al dueño del archivo.</div><div id="lista"></div>';
+  $('buscar').addEventListener('input', function(){ _buscaDoc = this.value; pintarDocs(); });
+  pintarDocs();
+}
+function pintarDocs(){
+  var q = _buscaDoc.trim().toLowerCase(), grupos = {}, orden = [];
+  var todos = D.map(function(d){ return { cod: d.cod, nom: d.nom, ver: d.ver, tipo: d.tipo, arch: d.arch }; });
+  porCodigo(F).forEach(function(f){ if(f.doc) todos.push({ cod: f.cod, nom: f.largo, tipo: 'Formatos (original impreso)', arch: f.doc, app: f.cod }); });
+  todos.forEach(function(d){
+    if(q && (d.cod + ' ' + d.nom + ' ' + d.tipo).toLowerCase().indexOf(q) < 0) return;
+    if(!grupos[d.tipo]){ grupos[d.tipo] = []; orden.push(d.tipo); }
+    grupos[d.tipo].push(d);
+  });
+  var h = '';
+  orden.forEach(function(g){
+    h += '<div class="grupo"><span>' + esc(g) + ' · ' + grupos[g].length + '</span></div>';
+    porCodigo(grupos[g]).forEach(function(d){
+      h += '<div class="doc">' + (d.cod ? '<div class="cod">' + esc(d.cod) + '</div>' : '') + '<div class="nom">' + esc(d.nom) + '</div>' +
+        (d.ver ? '<div class="det">' + esc(d.ver) + '</div>' : '') + botonesArch(d.arch) +
+        (d.app ? '<button class="mini" style="padding-left:0;text-decoration:underline" onclick="ir(\'#/f/' + d.app + '\')">Diligenciar en la app</button>' : '') + '</div>';
+    });
+  });
+  $('lista').innerHTML = (h || '<div class="vacio">No hay documentos con esa búsqueda.</div>') + MARCA;
 }
 /* Encabezado como el del formato impreso: logo, código y nombre; y el
    objetivo fijo solo en los formatos que lo tienen. */
 var MARCA = '<div class="marca"><span class="logo"></span>Horti Organic SAS CI BIC</div>';
 function encabezado(f){
   return '<div class="enc"><span class="logo" role="img" aria-label="Horti Organic"></span><div><div class="cod">' + esc(f.cod) + '</div>' +
-    '<div class="nom">' + esc(f.largo) + '</div><div class="org">Horti Organic SAS CI BIC · Gestión Ambiental</div></div></div>' +
+    '<div class="nom">' + esc(f.largo) + '</div><div class="org">Horti Organic SAS CI BIC · Gestión Ambiental</div>' +
+    (f.doc ? botonesArch(f.doc) : '') + '</div></div>' +
     (f.objetivo ? '<div class="obj"><b>Objetivo</b>' + esc(f.objetivo) + '</div>' : '');
 }
 
@@ -516,8 +579,9 @@ function pintarLista(f){
     var sub = f.sub.map(function(k){ var c = campo(f, k); return c ? valTxt(c, r.cab[k]) : ''; }).filter(Boolean);
     if(f.lin) sub.unshift(r.lin.length + ' ' + f.linNombre + (r.lin.length === 1 ? '' : 's'));
     var der = '';
-    if(f.abierta) der = '<span class="estado ' + (r.cab[f.abierta.k] === f.abierta.v ? 'abierta' : 'cerrada') + '">' + esc(r.cab[f.abierta.k] || '') + '</span>';
+    if(f.abierta) der = '<span class="estado ' + (esAbierta(f, r.cab[f.abierta.k]) ? 'abierta' : 'cerrada') + '">' + esc(r.cab[f.abierta.k] || '') + '</span>';
     else if(cS) der = esc(valTxt(cS, r.cab[f.suma]));
+    else if(f.der) der = esc(f.der.map(function(k){ return r.cab[k] == null ? '' : r.cab[k]; }).join(' ').trim());
     h += '<button class="reg" onclick="ir(\'#/f/' + f.cod + '/r/' + encodeURIComponent(r.id) + '\')">' +
       '<div class="dia">' + (m ? '<b>' + m[3] + '</b><span>' + MESES[Number(m[2]) - 1].slice(0, 3) + ' ' + m[1].slice(2) + '</span>' : '<b>—</b>') + '</div>' +
       '<div class="cuerpo"><div class="t">' + esc(tit) + '</div><div class="s">' + esc(sub.join(' · ')) + '</div></div>' +
@@ -559,6 +623,10 @@ function iniBorrador(f){
     else if(c.def) b.cab[c.k] = c.def;
     else b.cab[c.k] = '';
   });
+  var fijas = (f.lin || []).filter(function(c){ return Array.isArray(c.plantilla); });
+  if(fijas.length) for(var i = 0; i < fijas[0].plantilla.length; i++){
+    var o = {}; f.lin.forEach(function(c){ o[c.k] = Array.isArray(c.plantilla) ? String(c.plantilla[i]) : ''; }); b.lin.push(o);
+  }
   return b;
 }
 function htmlCampo(f, c, v, pref, enLinea){
@@ -579,7 +647,7 @@ function htmlCampo(f, c, v, pref, enLinea){
   var ph = c.ph ? ' placeholder="' + esc(c.ph) + '"' : '';
   var base = ' id="' + id + '" data-k="' + c.k + '"' + ph;
   if(c.t === 'l') h += '<textarea' + base + '>' + esc(v) + '</textarea>';
-  else if(c.t === 'f') h += '<input type="date"' + base + ' max="' + hoyISO() + '" value="' + esc(v) + '">';
+  else if(c.t === 'f') h += '<input type="date"' + base + (c.futura ? '' : ' max="' + hoyISO() + '"') + ' value="' + esc(v) + '">';
   else if(c.t === 'h') h += '<input type="time"' + base + ' value="' + esc(v) + '">';
   else if(c.t === 'n') h += '<input type="text" inputmode="decimal" autocomplete="off"' + base + ' value="' + esc(v) + '">';
   else if(c.t === 'e') h += '<input type="text" inputmode="numeric" autocomplete="off"' + base + ' value="' + esc(v) + '">';
@@ -592,7 +660,7 @@ function htmlCampo(f, c, v, pref, enLinea){
   return h + '</div>';
 }
 /* Los conteos van juntos en una fila para que quepan en el celular. */
-var JUNTOS = [['fecha', 'hora'], ['fecha', 'horaInicio'], ['invitados', 'asistentes'], ['hombres', 'mujeres', 'binarios'], ['periodo', 'n']];
+var JUNTOS = [['kit', 'fecha'], ['fecha', 'hora'], ['fecha', 'horaInicio'], ['invitados', 'asistentes'], ['hombres', 'mujeres', 'binarios'], ['periodo', 'n']];
 function vistaForm(f){
   _fAct = f;
   var b = borrador(f.cod);
@@ -642,7 +710,9 @@ function vistaForm(f){
     }
     var s = ev.target.closest('.sug');
     if(s){
-      var inp = $(s.dataset.para), t = s.textContent;
+      var inp = $(s.dataset.para), t = s.textContent, cs = campo(f, inp.dataset.k);
+      /* una: la sugerencia reemplaza (p. ej. la unidad); si no, se suman. */
+      if(cs && cs.una){ inp.value = inp.value === t ? '' : t; inp.dispatchEvent(new Event('input', { bubbles: true })); return; }
       var partes = inp.value.split(',').map(function(x){ return x.trim(); }).filter(Boolean);
       var i = partes.indexOf(t); if(i >= 0) partes.splice(i, 1); else partes.push(t);
       inp.value = partes.join(', '); inp.dispatchEvent(new Event('input', { bubbles: true })); return;
@@ -664,12 +734,16 @@ function vistaForm(f){
   $('enviar').addEventListener('click', function(){ enviar(f); });
   pintarLineas(f); pintarSuma(f);
 }
+function resLinea(f, l){
+  return f.lin.slice(1).filter(function(c){ return c.t !== 'firma' && l[c.k] != null && String(l[c.k]) !== ''; })
+    .map(function(c){ return (c.corto ? c.corto + ' ' : '') + l[c.k]; }).join(' · ');
+}
 function pintarLineas(f){
   if(!f.lin || !$('lineas')) return;
   var h = '';
   B.lin.forEach(function(l, i){
     var t = l[f.lin[0].k] || '(sin nombre)';
-    var s = f.lin.slice(1).filter(function(c){ return c.t !== 'firma' && l[c.k]; }).map(function(c){ return l[c.k]; }).join(' · ');
+    var s = resLinea(f, l);
     var tieneFirma = f.lin.some(function(c){ return c.t === 'firma'; });
     h += '<div class="linea' + (l._falta ? ' falta' : '') + '"><div class="no">' + (i + 1) + '</div>' +
       '<div class="cuerpo" data-lin="' + i + '" style="cursor:pointer"><div class="t">' + esc(t) + '</div><div class="s">' + esc(s) + '</div></div>' +
@@ -702,9 +776,14 @@ function abrirLinea(f, i){
   var hoja = $('hoja');
   hoja.addEventListener('input', function(ev){
     var c = campo(f, ev.target.dataset.k);
-    if(c && c.num) ev.target.value = ev.target.value.replace(/[^0-9]/g, '');
+    if(c && (c.num || c.t === 'e')) ev.target.value = ev.target.value.replace(/[^0-9]/g, '');
     var cc = ev.target.closest('.campo'); if(cc) cc.classList.remove('falta');
   });
+  hoja.onclick = function(ev){
+    var s = ev.target.closest('.sug'); if(!s) return;
+    var inp = $(s.dataset.para); inp.value = inp.value === s.textContent ? '' : s.textContent;
+    var cc = inp.closest('.campo'); if(cc) cc.classList.remove('falta');
+  };
   if(conFirma){
     _pad = padFirma($('pad'), l.firma);
     $('limpiar').addEventListener('click', function(){ _pad.limpiar(); });
@@ -781,12 +860,12 @@ function validar(f){
     var v = String(B.cab[c.k] || '').trim(), mal = false;
     if(c.req && !v) mal = true;
     else if(v && c.t === 'n' && isNaN(Number(v.replace(',', '.')))) mal = true;
-    else if(v && c.t === 'f' && v > hoyISO()) mal = true;
+    else if(v && c.t === 'f' && v > hoyISO() && !c.futura) mal = true;
     if(mal){ faltan.push(c.et); var e = $('c-f-' + c.k); if(e) e.classList.add('falta'); }
   });
   if(f.lin){
     if(!B.lin.length){ faltan.push('al menos un ' + f.linNombre); $('c-lineas').classList.add('falta'); }
-    B.lin.forEach(function(l){ l._falta = f.lin.some(function(c){ return c.req && !l[c.k]; }); if(l._falta) faltan.push('datos de ' + (l.nombre || l.producto || 'una línea')); });
+    B.lin.forEach(function(l){ l._falta = f.lin.some(function(c){ return c.req && !l[c.k]; }); if(l._falta) faltan.push('datos de ' + (l[f.lin[0].k] || 'una línea')); });
     pintarLineas(f);
   }
   if(f.cod === 'SGA-FR-009' && !faltan.length){
@@ -834,7 +913,7 @@ function vistaDetalle(f, id){
     if(c.si && r.cab[c.si.k] !== c.si.v) return;
     var v = c.t === 'fijo' ? (r.cab[c.k] || c.valor) : r.cab[c.k];
     var t = valTxt(c, v);
-    if(f.abierta && c.k === f.abierta.k && t) t = '<span class="estado ' + (t === f.abierta.v ? 'abierta' : 'cerrada') + '">' + esc(t) + '</span>';
+    if(f.abierta && c.k === f.abierta.k && t) t = '<span class="estado ' + (esAbierta(f, t) ? 'abierta' : 'cerrada') + '">' + esc(t) + '</span>';
     else t = t ? esc(t) : '<span style="color:var(--gris2)">—</span>';
     h += '<dt>' + esc(c.et) + '</dt><dd>' + t + '</dd>';
   });
@@ -842,10 +921,11 @@ function vistaDetalle(f, id){
   if(f.lin){
     h += '<div class="caja"><h2>' + esc(f.linTitulo) + ' (' + r.lin.length + ')</h2>';
     r.lin.forEach(function(l){
-      var t = l[f.lin[0].k] || '', s = f.lin.slice(1).filter(function(c){ return c.t !== 'firma' && l[c.k]; }).map(function(c){ return l[c.k]; }).join(' · ');
+      var t = l[f.lin[0].k] || '', s = resLinea(f, l);
       var firma = f.lin.some(function(c){ return c.t === 'firma'; });
       h += '<div class="linea" style="align-items:flex-start"><div class="no">' + l.no + '</div><div class="cuerpo"><div class="t">' + esc(t) + '</div><div class="s">' + esc(s) + '</div>' +
-        (firma ? (l.firma ? '<div id="fir-' + l.no + '"><button class="mini" style="padding-left:0;text-decoration:underline" data-firma="' + l.no + '">Ver firma</button></div>' : '<div class="s">Sin firma digital</div>') : '') +
+        (firma ? (l.firma === 'si' ? '<div id="fir-' + l.no + '"><button class="mini" style="padding-left:0;text-decoration:underline" data-firma="' + l.no + '">Ver firma</button></div>'
+          : '<div class="s">Firma: ' + esc(l.firma || 'sin firma digital') + '</div>') : '') +
         '</div></div>';
     });
     h += '</div>';
