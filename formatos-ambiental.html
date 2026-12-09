@@ -243,6 +243,9 @@ header .logo{width:60px;height:60px;margin:-6px 0 -6px -2px;filter:drop-shadow(0
 .acc-g li{display:flex;justify-content:space-between;gap:8px;padding:5px 0;border-top:1px solid var(--borde);font-size:14.5px}
 .acc-g li small{color:var(--gris);font-size:12.5px}
 .acc-doc{font-style:normal;font-size:11.5px;font-weight:700;color:var(--verde2);background:var(--suave);border-radius:99px;padding:1px 7px;margin-left:4px;white-space:nowrap}
+.sin-acceso{background:var(--tarjeta);border:1px solid var(--borde);border-left:4px solid var(--alerta);border-radius:12px;padding:14px;margin-bottom:12px;line-height:1.35}
+.sin-acceso b{display:block;font-size:16.5px;color:var(--tinta)}
+.sin-acceso span{font-size:14px;color:var(--gris)}
 .acc-v{font-size:13px;color:var(--gris2);font-style:italic}
 .acc-pie{font-size:12.5px;color:var(--gris);margin-bottom:10px}
 .notas-l{text-align:center;margin:-4px 0 12px}
@@ -542,11 +545,11 @@ function apiPost(accion, extra, ms){
 /* Lo último que llegó del servidor queda en el teléfono: la app abre al
    instante y se puede consultar sin señal. La definición de los formatos
    (campos, opciones, obligatorios) viene del servicio. */
-var F = [], R = {}, D = [], _cargado = null, _cargando = false, _errCarga = '', NIVEL = '', DOCS = false, _regsListos = false;
+var F = [], R = {}, D = [], _cargado = null, _cargando = false, _errCarga = '', NIVEL = '', DOCS = false, EJEMPLO = false, _regsListos = false;
 /* Las definiciones (rápidas) y los registros (pesados) se guardan por
    separado: si el historial no cabe en el teléfono, los formatos igual
    quedan y se puede crear sin esperar. */
-try { var _d = JSON.parse(localStorage.getItem('fa_defs') || 'null'); if(_d){ F = _d.formatos || []; D = _d.documentos || []; NIVEL = _d.nivel || ''; DOCS = !!_d.docs; } } catch(e) {}
+try { var _d = JSON.parse(localStorage.getItem('fa_defs') || 'null'); if(_d){ F = _d.formatos || []; D = _d.documentos || []; NIVEL = _d.nivel || ''; DOCS = !!_d.docs; EJEMPLO = !!_d.ejemplo; } } catch(e) {}
 try { var _c = JSON.parse(localStorage.getItem('fa_cache') || 'null'); if(_c){ if(!F.length && _c.formatos){ F = _c.formatos; } R = _c.registros || {}; _cargado = _c.t || null; } } catch(e) {}
 
 /* 1) inicio: formatos y nivel, sin leer hojas → la app ya sirve para crear.
@@ -558,8 +561,8 @@ function cargar(){
   function ponDefs(j){
     var nueva = JSON.stringify(j.formatos || []) !== JSON.stringify(F);
     if(nueva) cambioDef = true;
-    F = j.formatos || []; D = j.documentos || []; if(j.nivel) NIVEL = j.nivel; DOCS = !!j.docs;
-    try { localStorage.setItem('fa_defs', JSON.stringify({ formatos: F, documentos: D, nivel: NIVEL, docs: DOCS })); } catch(e) {}
+    F = j.formatos || []; D = j.documentos || []; if(j.nivel) NIVEL = j.nivel; DOCS = !!j.docs; EJEMPLO = !!j.ejemplo;
+    try { localStorage.setItem('fa_defs', JSON.stringify({ formatos: F, documentos: D, nivel: NIVEL, docs: DOCS, ejemplo: EJEMPLO })); } catch(e) {}
     return nueva;
   }
   function repintar(){
@@ -582,8 +585,14 @@ function cargar(){
   }).catch(function(e){ if(e !== 'sesion') _errCarga = 'Sin conexión con el servidor.'; })
     .finally(function(){ _cargando = false; repintar(); });
 }
-function esConsulta(){ return NIVEL === 'consulta' && !(sesionUsuario && sesionUsuario.esAdmin); }
-var NIVEL_TXT = { todo: 'Todo el historial', recientes: 'Últimos 3 días', consulta: 'Solo consulta' };
+function tarjetaNotas(){
+  return '<button class="notas-card" id="abrirNotas"><span class="nc-ico">' + ICO_NOTAS + '</span><span class="nc-t"><b>Notas y accesos</b>' +
+    '<span>Novedades de la app y quién ve qué' + (NIVEL ? ' · Su acceso: ' + esc(NIVEL_TXT[NIVEL] || NIVEL) : '') + '</span></span>' + ICO_CHEV + '</button>';
+}
+function puedeGuardar(){ return NIVEL === 'todo' || NIVEL === 'recientes'; }
+function puedeForm(){ return puedeGuardar() || EJEMPLO; }
+function esConsulta(){ return NIVEL === 'consulta' || NIVEL === 'ninguno'; }
+var NIVEL_TXT = { todo: 'Todo el historial', recientes: 'Últimos 3 días', consulta: 'Solo consulta', ninguno: 'Sin historial' };
 function fmt(cod){ for(var i = 0; i < F.length; i++) if(F[i].cod === cod) return F[i]; return null; }
 function regs(cod){ return (R[cod] || []).slice().sort(function(a, b){
   var fa = a.cab.fecha || '', fb = b.cab.fecha || '';
@@ -631,11 +640,12 @@ function ruta(){
   limpiarVista();
   var p = location.hash.replace(/^#\/?/, '').split('/');
   window.scrollTo(0, 0);
+  if(NIVEL === 'ninguno' && !EJEMPLO && p[0] !== 'docs') return vistaInicio();
   if(p[0] === 'docs') return DOCS ? vistaDocs() : ir('#/');
   if(p[0] === 'f' && p[1]){
     var f = fmt(decodeURIComponent(p[1]));
     if(!f){ if(!F.length) return vistaCargando(); return ir('#/'); }
-    if(p[2] === 'nuevo') return esConsulta() ? ir('#/f/' + f.cod) : vistaForm(f);
+    if(p[2] === 'nuevo') return puedeForm() ? vistaForm(f) : ir('#/f/' + f.cod);
     if(p[2] === 'r' && p[3]) return vistaDetalle(f, decodeURIComponent(p[3]));
     return vistaLista(f);
   }
@@ -656,6 +666,15 @@ function lineaEstado(){
 /* ── INICIO ── */
 function vistaInicio(){
   cab('Formatos Ambiental', 'Sistema de Gestión Ambiental');
+  if(NIVEL === 'ninguno' && !EJEMPLO){
+    $('vista').innerHTML = '<div class="portada"><span class="logo" role="img" aria-label="Horti Organic"></span><div><div class="emp">Horti Organic</div>' +
+      '<div class="area">Gestión Ambiental · Formatos del SGA</div></div></div>' + lineaEstado() +
+      '<div class="sin-acceso"><b>Aún no tiene permisos</b><span>Pida a quien tenga el PIN de editor que le conceda acceso en Notas y accesos.</span></div>' +
+      tarjetaNotas() + (DOCS ? '<div class="fmts"><button class="fmt docs" onclick="ir(\'#/docs\')"><div class="cuerpo"><div class="cod">Documentos SGA</div>' +
+      '<div class="nom">Política, matrices, planes, informes y formatos originales</div></div><div class="n">' + D.length + '</div></button></div>' : '') + MARCA;
+    $('abrirNotas').addEventListener('click', abrirNotas);
+    return;
+  }
   if(!F.length) return vistaCargando();
   var h = '<div class="portada"><span class="logo" role="img" aria-label="Horti Organic"></span><div><div class="emp">Horti Organic</div>' +
     '<div class="area">Gestión Ambiental · Formatos del SGA</div></div></div>' + lineaEstado() + '<div class="fmts">';
@@ -672,8 +691,7 @@ function vistaInicio(){
   });
   if(DOCS && D.length) h += '<button class="fmt docs" onclick="ir(\'#/docs\')"><div class="cuerpo"><div class="cod">Documentos SGA</div>' +
     '<div class="nom">Política, matrices, planes, informes y formatos originales</div></div><div class="n">' + (D.length + F.filter(function(f){ return f.doc; }).length) + '</div></button>';
-  var tarjNotas = '<button class="notas-card" id="abrirNotas"><span class="nc-ico">' + ICO_NOTAS + '</span><span class="nc-t"><b>Notas y accesos</b>' +
-    '<span>Novedades de la app y quién ve qué' + (NIVEL ? ' · Su acceso: ' + esc(NIVEL_TXT[NIVEL] || NIVEL) : '') + '</span></span>' + ICO_CHEV + '</button>';
+  var tarjNotas = tarjetaNotas();
   $('vista').innerHTML = '<div id="instalar"></div>' + h.replace('<div class="fmts">', tarjNotas + '<div class="fmts">') + '</div>' + MARCA;
   $('abrirNotas').addEventListener('click', abrirNotas);
   pintarInstalar();
@@ -704,25 +722,48 @@ function pintarInstalar(){
 function abrirNotas(){
   $('hoja').innerHTML = '<h3>Notas y accesos</h3><div><span class="s">Cargando…</span></div>';
   abrirHoja();
-  Promise.all([apiPost('accesos', {}), apiPost('notas', {})]).then(function(x){
+  apiPost('notas', {}).then(function(j){
     if(!$('hoja').classList.contains('on')) return;
-    if(x[0] && x[0].ok) _accesos = x[0];
-    pintarNotas(x[1] && x[1].ok ? x[1].notas || [] : null);
+    pintarNotas(j && j.ok ? j.notas || [] : null);
   }).catch(function(){ $('hoja').innerHTML = '<h3>Notas y accesos</h3><div class="errores on">Sin conexión con el servidor.</div><button class="btn ancho" onclick="cerrarHoja()">Cerrar</button>'; });
+}
+/* La lista de accesos se ve solo con el PIN de editor; queda abierta
+   mientras la hoja siga abierta y se olvida al cerrarla. */
+var _pinEd = '';
+function pedirPinAccesos(){
+  $('hoja').innerHTML = '<h3>Accesos</h3><div class="campo"><label for="pinAcc">PIN de editor</label><input type="password" id="pinAcc" inputmode="numeric" autocomplete="off"></div>' +
+    '<div class="errores" id="err-pa" role="alert"></div><div style="display:flex;gap:10px"><button class="btn" id="noPa" style="flex:1">Volver</button><button class="btn prim" id="siPa" style="flex:2">Ver accesos</button></div>';
+  setTimeout(function(){ $('pinAcc').focus(); }, 200);
+  $('noPa').addEventListener('click', abrirNotas);
+  $('pinAcc').addEventListener('keydown', function(ev){ if(ev.key === 'Enter') $('siPa').click(); });
+  $('siPa').addEventListener('click', function(){
+    var pin = $('pinAcc').value.trim(), er = $('err-pa'), btn = this;
+    if(!pin){ er.textContent = 'Escriba el PIN de editor.'; er.classList.add('on'); return; }
+    btn.disabled = true; btn.textContent = 'Verificando…'; er.classList.remove('on');
+    apiPost('accesos', { pin: pin }).then(function(j){
+      if(j && j.ok){ _accesos = j; _pinEd = pin; abrirNotas(); return; }
+      if(j && !j.sinSesion){ er.textContent = j.error || 'No se pudo abrir.'; er.classList.add('on'); }
+    }).catch(function(){ er.textContent = 'Sin conexión con el servidor.'; er.classList.add('on'); })
+      .finally(function(){ var bb = $('siPa'); if(bb){ bb.disabled = false; bb.textContent = 'Ver accesos'; } });
+  });
 }
 var _accesos = null;
 function htmlAccesos(){
-  if(!_accesos) return '';
+  if(!_accesos) return '<h4 class="sec-t">Accesos</h4><button class="btn ancho" id="verAccesos" style="margin-bottom:6px">' + ICO_CANDADO + 'Ver y cambiar accesos (PIN)</button>';
   var grupos = { todo: [], recientes: [], consulta: [] };
   (_accesos.accesos || []).forEach(function(a){ if(grupos[a.nivel]) grupos[a.nivel].push(a); });
   var det = { todo: 'Ve todo el historial y crea registros.', recientes: 'Ve solo lo registrado en los últimos 3 días y crea registros.', consulta: 'Ve todo el historial; no crea ni cambia nada.' };
   var h = '<h4 class="sec-t">Accesos</h4><div class="acc-grid">';
-  ['todo', 'recientes', 'consulta'].forEach(function(k, i){
+  grupos.ninguno = [];
+  (_accesos.accesos || []).forEach(function(a){ if(a.nivel === 'ninguno') grupos.ninguno.push(a); });
+  det.ninguno = 'No ve el historial; solo los permisos marcados.';
+  ['todo', 'recientes', 'consulta', 'ninguno'].forEach(function(k, i){
+    if(k === 'ninguno' && !grupos.ninguno.length) return;
     h += '<div class="acc-g"><div class="acc-n"><b>' + (i + 1) + '</b>' + esc(NIVEL_TXT[k]) + '</div><div class="acc-d">' + det[k] +
-      (k === _accesos.defecto ? ' También quien no está en la lista.' : '') + '</div>' +
-      (grupos[k].length ? '<ul>' + grupos[k].map(function(a){ return '<li><span>' + esc(a.nombre || a.usuario) + (a.docs ? ' <em class="acc-doc">Documentos</em>' : '') + '</span><small>' + esc(a.usuario) + '</small></li>'; }).join('') + '</ul>' : '<div class="acc-v">Nadie asignado.</div>') + '</div>';
+      '</div>' +
+      (grupos[k].length ? '<ul>' + grupos[k].map(function(a){ return '<li><span>' + esc(a.nombre || a.usuario) + (a.docs ? ' <em class="acc-doc">Documentos</em>' : '') + (a.ejemplo ? ' <em class="acc-doc">Ejemplo</em>' : '') + '</span><small>' + esc(a.usuario) + '</small></li>'; }).join('') + '</ul>' : '<div class="acc-v">Nadie asignado.</div>') + '</div>';
   });
-  return h + '</div><div class="acc-pie"><em class="acc-doc">Documentos</em> = además ve Documentos SGA (el Drive). Los administradores siempre ven todo. Quién puede entrar lo decide la base de usuarios.</div>' +
+  return h + '</div><div class="acc-pie">Por defecto todo está negado: quien no está en la lista no ve nada. <em class="acc-doc">Documentos</em> = ve Documentos SGA (el Drive). <em class="acc-doc">Ejemplo</em> = envía formularios de ejemplo a WhatsApp sin dejar registro. Quién puede entrar a la app lo decide la base de usuarios.</div>' +
     '<button class="btn ancho" id="cambiarAcceso" style="margin-bottom:6px">Cambiar acceso de un usuario</button>';
 }
 function pintarNotas(notas){
@@ -739,15 +780,17 @@ function pintarNotas(notas){
   $('cerrarNotas').addEventListener('click', cerrarHoja);
   $('nuevaNota').addEventListener('click', formNota);
   if($('cambiarAcceso')) $('cambiarAcceso').addEventListener('click', formAcceso);
+  if($('verAccesos')) $('verAccesos').addEventListener('click', pedirPinAccesos);
 }
 function formAcceso(){
-  var ops = ['todo', 'recientes', 'consulta'].map(function(k){ return '<button type="button" class="op" role="radio" aria-checked="false" data-nv="' + k + '">' + esc(NIVEL_TXT[k]) + '</button>'; }).join('') +
-    '<button type="button" class="op" role="radio" aria-checked="false" data-nv="">Quitar de la lista</button>';
+  var ops = ['todo', 'recientes', 'consulta', 'ninguno'].map(function(k){ return '<button type="button" class="op" role="radio" aria-checked="false" data-nv="' + k + '">' + esc(NIVEL_TXT[k]) + '</button>'; }).join('') +
+    '<button type="button" class="op" role="radio" aria-checked="false" data-nv="">Quitar todo acceso</button>';
   $('hoja').innerHTML = '<h3>Cambiar acceso</h3>' +
     '<div class="campo"><label for="acUs">Usuario <span class="req">*</span></label><input type="text" id="acUs" autocomplete="off" autocapitalize="none" placeholder="El mismo con que entra"></div>' +
     '<div class="campo"><label for="acNom">Nombre</label><input type="text" id="acNom" autocomplete="off"></div>' +
     '<div class="campo"><div class="et">Nivel <span class="req">*</span></div><div class="ops" role="radiogroup" id="acNv">' + ops + '</div></div>' +
-    '<label class="wa-chk" style="margin-bottom:14px"><input type="checkbox" id="acDocs"><span>Puede ver Documentos SGA (el Drive)</span></label>' +
+    '<label class="wa-chk" style="margin-bottom:8px"><input type="checkbox" id="acDocs"><span>Puede ver Documentos SGA (el Drive)</span></label>' +
+    '<label class="wa-chk" style="margin-bottom:14px"><input type="checkbox" id="acEj"><span>Puede enviar formularios de ejemplo (sin registro)</span></label>' +
     '<div class="campo"><label for="acPin">PIN de editor <span class="req">*</span></label><input type="password" id="acPin" inputmode="numeric" autocomplete="off"></div>' +
     '<div class="errores" id="err-ac" role="alert"></div><div style="display:flex;gap:10px"><button class="btn" id="noAc" style="flex:1">Volver</button><button class="btn prim" id="siAc" style="flex:2">Guardar acceso</button></div>';
   var nv = null;
@@ -758,8 +801,9 @@ function formAcceso(){
   $('acUs').addEventListener('change', function(){
     var u = this.value.trim().toLowerCase(), a = ((_accesos && _accesos.accesos) || []).filter(function(x){ return x.usuario === u; })[0];
     if(a && !$('acNom').value) $('acNom').value = a.nombre;
-    if(a) $('acDocs').checked = !!a.docs;
+    if(a){ $('acDocs').checked = !!a.docs; $('acEj').checked = !!a.ejemplo; }
   });
+  if(_pinEd) $('acPin').value = _pinEd;
   $('acUs').focus();
   $('noAc').addEventListener('click', abrirNotas);
   $('siAc').addEventListener('click', function(){
@@ -767,8 +811,8 @@ function formAcceso(){
     var falta = !u ? 'Escriba el usuario.' : nv === null ? 'Escoja el nivel.' : !pin ? 'Escriba el PIN de editor.' : '';
     if(falta){ er.textContent = falta; er.classList.add('on'); return; }
     btn.disabled = true; btn.textContent = 'Guardando…'; er.classList.remove('on');
-    apiPost('accesoGuardar', { usuario: u, nombre: $('acNom').value.trim(), nivel: nv, docs: $('acDocs').checked, pin: pin }).then(function(j){
-      if(j && j.ok){ _accesos = j; aviso('Acceso guardado.'); abrirNotas(); return; }
+    apiPost('accesoGuardar', { usuario: u, nombre: $('acNom').value.trim(), nivel: nv, docs: $('acDocs').checked, ejemplo: $('acEj').checked, pin: pin }).then(function(j){
+      if(j && j.ok){ _accesos = j; _pinEd = pin; aviso('Acceso guardado.'); abrirNotas(); return; }
       if(j && !j.sinSesion){ er.textContent = j.error || 'No se pudo guardar.'; er.classList.add('on'); }
     }).catch(function(){ er.textContent = 'Sin conexión con el servidor.'; er.classList.add('on'); })
       .finally(function(){ var bb = $('siAc'); if(bb){ bb.disabled = false; bb.textContent = 'Guardar acceso'; } });
@@ -850,10 +894,11 @@ function vistaLista(f){
   var q = _busca[f.cod] || '';
   $('vista').innerHTML = lineaEstado() +
     '<input class="buscar" id="buscar" type="search" placeholder="Buscar en ' + esc(f.nombre.toLowerCase()) + '" value="' + esc(q) + '">' +
+    (NIVEL === 'ninguno' ? '<div class="nivel-av">Puede llenar y enviar ejemplos; no ve el historial.</div>' : '') +
     (NIVEL === 'recientes' ? '<div class="nivel-av">Su acceso muestra lo registrado en los últimos 3 días.</div>' : '') +
-    (esConsulta() ? '<div class="nivel-av">Acceso de solo consulta.</div>' : '') +
+    (NIVEL === 'consulta' ? '<div class="nivel-av">Acceso de solo consulta.</div>' : '') +
     '<div id="lista"></div>' +
-    (esConsulta() ? '' : '<button class="fab" onclick="ir(\'#/f/' + f.cod + '/nuevo\')">' + ICO_MAS + (borrador(f.cod) ? 'Seguir borrador' : 'Nuevo registro') + '</button>');
+    (puedeForm() ? '<button class="fab" onclick="ir(\'#/f/' + f.cod + '/nuevo\')">' + ICO_MAS + (borrador(f.cod) ? 'Seguir borrador' : puedeGuardar() ? 'Nuevo registro' : 'Llenar ejemplo') + '</button>' : '');
   $('buscar').addEventListener('input', function(){ _busca[f.cod] = this.value; pintarLista(f); });
   pintarLista(f);
 }
@@ -997,8 +1042,9 @@ function vistaForm(f){
     '<div class="ayuda">La foto tomada queda con la ubicación GPS; la adjunta queda marcada con la hoja ambiental, sin ubicación.</div>' +
     '<input type="file" id="evInCam" accept="image/*" capture="environment" hidden><input type="file" id="evInAdj" accept="image/*" hidden></div>';
   h += '<div class="errores" id="errores" role="alert"></div>';
-  h += '<label class="wa-chk"><input type="checkbox" id="chkWa"' + (B.wa === false ? '' : ' checked') + '>' + ICO_WA + '<span>Retroalimentar por WhatsApp al guardar</span></label>';
-  h += '<div class="pie-form"><button class="btn prim" id="enviar">Guardar registro</button></div>';
+  if(puedeGuardar()) h += '<label class="wa-chk"><input type="checkbox" id="chkWa"' + (B.wa === false ? '' : ' checked') + '>' + ICO_WA + '<span>Retroalimentar por WhatsApp al guardar</span></label>';
+  h += '<div class="pie-form">' + (EJEMPLO ? '<button class="btn" id="enviarEj">' + ICO_WA.replace('width="22" height="22"', 'width="18" height="18" style="vertical-align:-4px;margin-right:6px"') + 'Enviar ejemplo</button>' : '') +
+    (puedeGuardar() ? '<button class="btn prim" id="enviar">Guardar registro</button>' : '') + '</div>';
   $('vista').innerHTML = h;
   var v = $('vista');
   v.addEventListener('input', function(ev){
@@ -1044,8 +1090,9 @@ function vistaForm(f){
     if(!confirm('¿Descartar el borrador? Se pierde lo que había llenado.')) return;
     borrarBorrador(f.cod); vistaForm(f);
   });
-  $('enviar').addEventListener('click', function(){ enviar(f); });
-  $('chkWa').addEventListener('change', function(){ B.wa = this.checked; guardarBorrador(); });
+  if($('enviar')) $('enviar').addEventListener('click', function(){ enviar(f); });
+  if($('chkWa')) $('chkWa').addEventListener('change', function(){ B.wa = this.checked; guardarBorrador(); });
+  if($('enviarEj')) $('enviarEj').addEventListener('click', function(){ enviarEjemplo(f); });
   $('evCam').addEventListener('click', function(){ if(llenoFotos()) return; pedirGeo(); $('evInCam').click(); });
   $('evAdj').addEventListener('click', function(){ if(llenoFotos()) return; $('evInAdj').click(); });
   $('evInCam').addEventListener('change', function(){ tomarArchivo(this, 'camara'); });
@@ -1132,6 +1179,7 @@ function abrirLinea(f, i){
 }
 function abrirHoja(){ $('velo').classList.add('on'); $('hoja').classList.add('on'); }
 function cerrarHoja(){
+  _accesos = null; _pinEd = '';
   $('velo').classList.remove('on'); $('hoja').classList.remove('on');
   var h = $('hoja'), n = h.cloneNode(false); h.parentNode.replaceChild(n, h); _pad = null;
 }
@@ -1180,6 +1228,7 @@ function padFirma(caja, previa){
 var MAX_FOTOS = 4, FOTO_MAX = 1600, FOTO_CAL = 0.78;
 var ICO_NOTAS = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg>';
 var ICO_CHEV = '<svg class="nc-chev" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>';
+var ICO_CANDADO = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px;margin-right:6px"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
 var ICO_CAM = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px;margin-right:6px"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>';
 var ICO_CLIP = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px;margin-right:6px"><path d="M21 11l-8.5 8.5a5 5 0 0 1-7-7L14 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 7"/></svg>';
 var ICO_WA = '<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path fill="#25D366" d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2z"/><path fill="#fff" d="M16.9 14.4c-.3-.1-1.6-.8-1.8-.9-.3-.1-.4-.1-.6.1l-.8 1c-.2.2-.3.2-.6.1a7 7 0 0 1-3.4-3c-.3-.4.3-.4.8-1.4.1-.2 0-.3 0-.4l-.8-1.9c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.2 5.2 0 0 0 1.1 2.7 11.8 11.8 0 0 0 4.5 4c1.7.7 2.3.8 3.2.6a2.7 2.7 0 0 0 1.8-1.2 2.2 2.2 0 0 0 .1-1.2c0-.1-.2-.2-.5-.3z"/></svg>';
@@ -1283,6 +1332,7 @@ function pintarFotos(){
    compartir del teléfono (WhatsApp no recibe imágenes por enlace). */
 function textoWa(info){
   var f = info.f, cab = info.cab, t = ['*Horti Organic · SGA*', '*' + f.cod + ' · ' + f.nombre + '*'];
+  if(info.ejemplo) t.push('_EJEMPLO · no queda registrado_');
   t.push((info.n ? 'N° ' + info.n + ' · ' : '') + 'Fecha ' + fechaTxt(cab.fecha || hoyISO()));
   f.cab.forEach(function(c){
     if(['fijo', 'cuenta', 'periodo', 'consec'].indexOf(c.t) >= 0 || c.k === 'fecha') return;
@@ -1332,6 +1382,15 @@ function compartirWa(info, manual){
     if(manual){ abrirWhatsAppTexto(texto); return 'ok'; }
     throw err;
   });
+}
+/* Envío de ejemplo: va directo a WhatsApp (el toque del botón permite
+   compartir de una vez) y no pasa por el servicio: no queda en la hoja.
+   El borrador se conserva por si quiere corregir y reenviar. */
+function enviarEjemplo(f){
+  var lin = B.lin.map(function(l){ var o = {}; for(var k in l) if(k !== '_falta') o[k] = l[k]; return o; });
+  var info = { f: f, n: null, cab: B.cab, lin: lin, fotos: B.fotos || [], ejemplo: true };
+  var b = $('enviarEj'); b.disabled = true;
+  compartirWa(info, true).finally(function(){ b.disabled = false; aviso('Ejemplo enviado. No quedó registrado.'); });
 }
 function retroWa(info){
   compartirWa(info, false).catch(function(){
