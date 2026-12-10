@@ -11062,6 +11062,13 @@ html[data-ventas] body{background:
 #per-modal .per-btns button,#per-docs-modal .per-btns button,#per-nov-modal .per-btns button{flex:1;padding:12px;font-size:11px;font-weight:700;letter-spacing:1px;text-transform:uppercase;border:none;cursor:pointer;font-family:'Source Sans 3',sans-serif}
 #per-modal .per-btns .guardar,#per-docs-modal .per-btns .guardar,#per-nov-modal .per-btns .guardar{background:var(--green,#1c5636);color:#fff}
 #per-modal .per-btns .cancelar,#per-docs-modal .per-btns .cancelar,#per-nov-modal .per-btns .cancelar{background:var(--bg);border:1px solid var(--rule);color:var(--ink-m)}
+/* La ventana de agregar/mover personal no tenía estos estilos: sus botones salían sin forma. */
+#per-mover-modal .per-btns{display:flex;gap:10px;margin-top:20px}
+#per-mover-modal .per-btns button{flex:1;padding:12px;font-size:11px;font-weight:700;letter-spacing:1px;text-transform:uppercase;border:none;border-radius:8px;cursor:pointer;font-family:'Source Sans 3',sans-serif;min-height:44px}
+#per-mover-modal .per-btns .guardar{background:var(--green,#1c5636);color:#fff;box-shadow:0 2px 6px rgba(28,86,54,.22)}
+#per-mover-modal .per-btns .guardar:disabled{opacity:.6;cursor:wait}
+#per-mover-modal .per-btns .cancelar{background:var(--bg);border:1px solid var(--rule);color:var(--ink-m)}
+#per-mover-modal .per-btns button:focus-visible{outline:2px solid var(--gold,#b8891f);outline-offset:2px}
 #per-modal .per-error,#per-docs-modal .per-error,#per-nov-modal .per-error{color:#b23b3b;font-size:12px;margin-top:10px;min-height:15px}
 /* ── LOS DOCUMENTOS DE UNA PERSONA ─────────────────────────────────
    El contrato, la cédula, el examen médico. El archivo queda en el
@@ -11649,7 +11656,7 @@ html[data-ventas] body{background:
 /* Sin el poder, los botones que cambian algo no se muestran */
 #panel-personal.per-sin-quincena #ar-quincena,
 #panel-personal.per-sin-docs :is(#per-nuevo,#per-cargo,[data-per-editar],[data-per-foto],[data-per-docs]),
-#panel-personal.per-sin-horas :is(#ar-nueva,[data-ar-mover],[data-ar-editar],[data-ar-modificar],[data-ar-borrar],[data-ajustar],[data-base],[data-rehacer],[data-repetir],[data-per-nov],[data-per-mover]){display:none!important}
+#panel-personal.per-sin-horas :is(#ar-nueva,[data-ar-mover],[data-ar-editar],[data-ar-modificar],[data-ar-borrar],[data-ajustar],[data-agregar],#mes-agregar,[data-base],[data-rehacer],[data-repetir],[data-per-nov],[data-per-mover]){display:none!important}
 /* Accesos de Personal (solo el maestro) */
 #panel-personal .pac-cab{margin-bottom:14px}
 #panel-personal .pac-tit{font-family:'Playfair Display',serif;font-size:22px;font-weight:700;color:var(--ink)}
@@ -55762,15 +55769,15 @@ function abrirAgregarTrabajador(area, previo){
   }).sort(function(a, b){ return String(a.nombre).localeCompare(String(b.nombre), 'es'); });
 
   $p('mv-caja').innerHTML =
-    '<div class="per-tit">Agregar trabajador · ' + esc(area) + '</div>' +
-    '<div class="per-sub">Para quien ya está trabajando aquí y no se había ingresado.</div>' +
+    '<div class="per-tit">Agregar persona · ' + esc(area) + '</div>' +
+    '<div class="per-sub">Solo se le ponen turnos a esta persona. A los demás no se les cambia nada.</div>' +
     '<label>¿Quién?</label>' +
     '<input type="search" class="ag-buscar" id="ag-buscar" placeholder="Buscar por nombre" autocomplete="off">' +
     '<div class="mv-gente ag-gente" id="ag-gente"></div>' +
     '<div id="ag-estado"></div>' +
-    '<label id="ag-fecha-lbl">Fecha de ingreso a laborar</label>' +
-    '<input type="date" id="ag-fecha" value="' + esc(previo.fecha || '') + '">' +
-    '<div class="mv-aviso" id="mv-aviso" style="margin-top:12px">Elija a quién y desde qué día.</div>' +
+    '<label id="ag-fecha-lbl">¿Qué día inicia en el área?</label>' +
+    '<input type="date" id="ag-fecha" value="' + esc(previo.fecha || isoDe(new Date())) + '">' +
+    '<div class="mv-aviso" id="mv-aviso" style="margin-top:12px">Elija a quién y qué día inicia.</div>' +
     '<div class="per-error" id="mv-error"></div>' +
     '<div class="per-btns">' +
       '<button type="button" class="cancelar" id="ag-cancelar">Cancelar</button>' +
@@ -55799,30 +55806,34 @@ function abrirAgregarTrabajador(area, previo){
   var pintarEstado = function(){
     var clave = MOVER.elegidas[0];
     var caja = $p('ag-estado'), lbl = $p('ag-fecha-lbl');
-    if(!clave){ caja.innerHTML = ''; lbl.textContent = 'Fecha de ingreso a laborar'; return; }
+    lbl.textContent = '¿Qué día inicia en ' + area + '?';
+    if(!clave){ caja.innerHTML = ''; return; }
     var p = P.gente.filter(function(g){ return g.clave === clave; })[0] || {};
     var otras = P.miembros.filter(function(m){ return m.persona === clave && m.area !== area; });
     if(otras.length){
-      caja.innerHTML = '<div class="ag-alerta">⚠ <b>' + esc(p.nombre) + '</b> ya está programado en ' +
+      caja.innerHTML = '<div class="ag-alerta">⚠ <b>' + esc(p.nombre) + '</b> está programado en ' +
         otras.map(function(m){ var d = diasDeMiembro(m).join(','); return '<b>' + esc(m.area) + '</b>' + (d ? ' (' + esc(d) + ')' : ''); }).join(' y ') +
-        '. Aclara qué día empezó en <b>' + esc(area) + '</b>: desde ese día deja ' +
-        (otras.length === 1 ? 'esa área' : 'esas áreas') + '.</div>';
-      lbl.textContent = '¿Qué día empezó en ' + area + '?';
+        '. Desde el día que inicie aquí sale de ' + (otras.length === 1 ? 'esa área' : 'esas áreas') + '.</div>';
     } else {
-      caja.innerHTML = '<div class="ag-libre"><b>' + esc(p.nombre) + '</b> no está en ninguna área. Solo falta la fecha de ingreso.</div>';
-      lbl.textContent = 'Fecha de ingreso a laborar';
+      caja.innerHTML = '<div class="ag-libre"><b>' + esc(p.nombre) + '</b> no está en ninguna área.</div>';
     }
   };
 
   var revisar = function(){
     MOVER.efectivo = $p('ag-fecha').value || '';
     $p('mv-error').textContent = '';
+    var av = $p('mv-aviso');
+    av.className = 'mv-aviso';
     if(!MOVER.elegidas.length || !MOVER.efectivo){
-      $p('mv-aviso').className = 'mv-aviso';
-      $p('mv-aviso').textContent = !MOVER.elegidas.length ? 'Elija a quién.' : 'Falta la fecha.';
+      av.textContent = !MOVER.elegidas.length ? 'Elija a quién.' : 'Falta el día en que inicia.';
       return;
     }
-    revisarMover();
+    var hoyIso = isoDe(new Date()), dias = Math.round((new Date(hoyIso + 'T00:00:00') - new Date(MOVER.efectivo + 'T00:00:00')) / 86400000);
+    var p = P.gente.filter(function(g){ return g.clave === MOVER.elegidas[0]; })[0] || {};
+    av.innerHTML = '<b>' + esc(p.nombre || '') + '</b> inicia el <b>' + esc(fechaCorta(MOVER.efectivo)) + '</b>. ' +
+      'Se le ponen turnos solo a esta persona; los turnos de los demás quedan iguales.' +
+      (dias > 31 ? '<br>⚠ Esa fecha es de hace ' + dias + ' días. Revise que sea la correcta.' : '');
+    if(dias > 31) av.className = 'mv-aviso malo';
   };
 
   $p('ag-buscar').oninput = pintarGente;
@@ -55847,7 +55858,7 @@ function guardarAgregarTrabajador(boton, area){
   pedir({ accion:'perMover', personas: [clave], destino: area, efectivo: fecha,
           incluirSemana: true, dias: '', origen: '', inicial: '',
           nota: otras.length ? 'Ingreso tardío: venía de ' + otras.join(', ') : 'Ingreso tardío',
-          quien: quienSoy() })
+          soloPersona: true, quien: quienSoy() })
     .then(function(d){
       P.areas = d.areas || P.areas;
       P.miembros = d.miembros || P.miembros;
@@ -55858,7 +55869,7 @@ function guardarAgregarTrabajador(boton, area){
       cerrarMover();
       pintar();
       movLlevarA({ destino: area, personas: [clave], efectivo: fecha, dias: [] });
-      pedirReplantear(area, clave, fecha);
+      pedirReplantear(area, clave, fecha, d.soloPersona);
     })
     .catch(function(e){
       err.textContent = e.message || 'No se pudo agregar.';
@@ -55870,14 +55881,17 @@ function guardarAgregarTrabajador(boton, area){
 /* Ya quedó planillado: se pide replantear el área en esa semana para que
    circule en el organigrama. El botón espera a que el cuadro termine de
    cargar, si no el editor vería la semana vacía. */
-function pedirReplantear(area, clave, fecha){
+function pedirReplantear(area, clave, fecha, solo){
   var p = P.gente.filter(function(g){ return g.clave === clave; })[0] || {};
   var sem = lunesDe(fecha);
+  var conTurnos = solo && !solo.rotativo && solo.puestas > 0;
   $p('mv-caja').innerHTML =
-    '<div class="per-tit">Quedó planillado</div>' +
+    '<div class="per-tit">Persona agregada</div>' +
     '<p class="ag-paso"><b>' + esc(p.nombre || clave) + '</b> trabaja en <b>' + esc(area) + '</b> desde el <b>' +
-      esc(fechaCorta(fecha)) + '</b>.</p>' +
-    '<p class="ag-paso">Ahora replantea el área para que quede circulando en el organigrama.</p>' +
+      esc(fechaCorta(fecha)) + '</b>. Los turnos de los demás no se tocaron.</p>' +
+    '<p class="ag-paso">' + (conTurnos
+      ? 'Se le puso el horario del área (' + solo.puestas + (solo.puestas === 1 ? ' turno' : ' turnos') + '). Revise su semana si algo cambia.'
+      : 'Póngale sus turnos en “Editar turnos de la semana”.') + '</p>' +
     '<div class="per-btns">' +
       '<button type="button" class="cancelar" id="ag-despues">Después</button>' +
       '<button type="button" class="guardar" id="ag-editar" disabled>Cargando el cuadro…</button>' +
@@ -61357,7 +61371,7 @@ function cuadroMes(area, turnos){
           /* Rotar gente desde aquí mismo: traerla a esta área (eligiendo
              con qué turno entra a cubrir) o sacarla hacia otra. */
           '<button type="button" id="mes-rotar">Rotar personal</button>' +
-          '<button type="button" id="mes-agregar">Agregar trabajador</button>' +
+          '<button type="button" id="mes-agregar">+ Agregar persona al área</button>' +
           '<button type="button" id="mes-hoy">Ir a hoy</button>' +
           '<button type="button" id="mes-cerrar">Cerrar</button>' +
         '</div>' +
@@ -61389,6 +61403,7 @@ function cuadroMes(area, turnos){
       (dela.length ? tablaSemana(dela, sem, ausentesDeSemana(area, sem, dela)) +
           '<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">' +
             '<button type="button" class="per-btn fuerte" data-ajustar="' + sem + '">Editar turnos de la semana</button>' +
+            '<button type="button" class="per-btn fuerte" data-agregar="' + sem + '">+ Agregar persona</button>' +
             (esBase
               ? '<span class="per-base-et">Base del área</span><button type="button" class="per-btn" data-base="' + sem + '" data-quitar="1">Quitar como base</button>'
               : '<button type="button" class="per-btn" data-base="' + sem + '">Designar como base del área</button>') +
@@ -62300,6 +62315,12 @@ function engancharMes(){
     tira.onclick = function(ev){
       ev.stopPropagation();
       abrirEdicionSemana(tira.closest('[data-cel]'));
+    };
+  });
+  caja.querySelectorAll('[data-agregar]').forEach(function(b){
+    b.onclick = function(){
+      var hoy = isoDe(new Date()), s = b.dataset.agregar, fin = sumarDias(s, 6);
+      abrirAgregarTrabajador(AREA_VIENDO, { fecha: hoy >= s && hoy <= fin ? hoy : s });
     };
   });
   caja.querySelectorAll('[data-ajustar]').forEach(function(b){
@@ -63631,10 +63652,10 @@ else engancharPantalla();
   border:1px solid var(--rule);background:var(--white);color:var(--ink-m);cursor:pointer;
   font-family:'Source Sans 3',sans-serif;border-radius:2px;
 }
-#panel-personal .mes-btns #mes-rotar{background:#1c5636;border-color:#1c5636;color:#fff}
+#panel-personal .mes-btns #mes-rotar,#panel-personal .mes-btns #mes-agregar{background:#1c5636;border-color:#1c5636;color:#fff}
 @media (hover:hover){
   #panel-personal .mes-btns button:hover{border-color:#1c5636;color:#1c5636}
-  #panel-personal .mes-btns #mes-rotar:hover{background:#174a2e;color:#fff;box-shadow:0 6px 14px -8px rgba(28,86,54,.8)}
+  #panel-personal .mes-btns #mes-rotar:hover,#panel-personal .mes-btns #mes-agregar:hover{background:#174a2e;color:#fff;box-shadow:0 6px 14px -8px rgba(28,86,54,.8)}
 }
 
 /* ── Las semanas se despliegan y se pliegan, no saltan ── */
