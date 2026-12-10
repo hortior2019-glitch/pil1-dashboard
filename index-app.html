@@ -29475,11 +29475,58 @@ function onCorteParamsChange() {
     }
     actualizarPreciosPorMaterial(prov, ini, cie);
     generarCorte();
+    _corteConsultaRapida();
   } else {
     if (paso2) paso2.style.display = 'none';
     if (info) info.textContent = '';
     document.getElementById('corte-resultado').innerHTML = '';
   }
+}
+
+/* Consulta rápida antes de armar el corte: vuelve a leer el ingreso para que
+   el corte salga con los últimos viajes registrados (no con lo que se cargó
+   al abrir el tablero). Solo LEE: no escribe nada en la hoja. Si la lectura
+   falla o llega vacía, se queda con los datos que ya había. */
+let _corteDatosHora = 0, _corteConsultando = null;
+function _corteConsultaRapida() {
+  if (_corteConsultando) return _corteConsultando;
+  const info = document.getElementById('corte-rango-info');
+  const nota = txt => {
+    if (!info) return;
+    let s = info.querySelector('.corte-datos-nota');
+    if (!s) { s = document.createElement('div'); s.className = 'corte-datos-nota'; s.style.cssText = 'font-size:11px;color:var(--ink-l);margin-top:4px'; info.appendChild(s); }
+    s.textContent = txt;
+  };
+  const hhmm = t => { const d = new Date(t); return String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0') + ':' + String(d.getSeconds()).padStart(2,'0'); };
+  if (Date.now() - _corteDatosHora < 20000) { nota('Datos al día · ' + hhmm(_corteDatosHora)); return Promise.resolve(false); }
+  nota('Consultando los últimos registros…');
+  _corteConsultando = (async () => {
+    try {
+      const raw = await fetchIngreso();
+      if (!Array.isArray(raw) || !raw.length) { nota('No se pudo consultar; se usan los datos ya cargados.'); return false; }
+      const limpio = raw.filter(r => {
+        const mt = (r['Marca temporal'] || '').toString().trim();
+        if (!mt) return true;
+        return /^\d{1,2}\/\d{1,2}\/\d{4}/.test(mt) || /^\d{4}-\d{2}-\d{2}/.test(mt);
+      });
+      try { construirCanonMateriales(limpio); } catch (e) {}
+      dataIngreso = limpio; window.dataIngreso = limpio;
+      try { aplicarMarcasCorteLocales(); } catch (e) {}
+      try { _cortesPintarProveedores(); } catch (e) {}
+      _corteDatosHora = Date.now();
+      const prov = (document.getElementById('corte-proveedor')||{}).value || '';
+      const ini  = (document.getElementById('corte-fecha-inicio')||{}).value || '';
+      const cie  = (document.getElementById('corte-fecha-cierre')||{}).value || '';
+      if (prov && ini && cie) { actualizarPreciosPorMaterial(prov, ini, cie); generarCorte(); }
+      nota('Datos al día · ' + hhmm(_corteDatosHora));
+      return true;
+    } catch (e) {
+      console.warn('consulta rápida de cortes:', e);
+      nota('No se pudo consultar; se usan los datos ya cargados.');
+      return false;
+    } finally { _corteConsultando = null; }
+  })();
+  return _corteConsultando;
 }
 
 // Materiales disponibles para la operación/rango y sus precios asignados (id material → precio)
@@ -29658,13 +29705,18 @@ function filtrarRegistrosCorte(prov, ini, cie) {
   // Se filtra por FECHA DISPOSICIÓN (columna C), no por marca temporal
   const desde = new Date(ini+'T00:00:00');
   const hasta = new Date(cie+'T23:59:59');
-  return window.dataIngreso.filter(r => {
+  /* Ordenados por fecha y hora de disposición: un viaje registrado tarde
+     (ej. uno del 12 ingresado después de los del 14) queda con los de su día.
+     Mismo instante → conserva el orden de la hoja. */
+  return window.dataIngreso.map((r, i) => {
     const empresa = normEmpresa(r['OPERACION']||r['Operacion']||r['operacion']||r['OPERACIÓN']||'');
-    if (empresa !== prov) return false;
+    if (empresa !== prov) return null;
     const dt = getFechaDisposicion(r);
-    if (!dt) return false;
-    return dt >= desde && dt <= hasta;
-  });
+    if (!dt || dt < desde || dt > hasta) return null;
+    return { r, t: dt.getTime(), i };
+  }).filter(Boolean)
+    .sort((a, b) => (a.t - b.t) || (a.i - b.i))
+    .map(x => x.r);
 }
 
 // Genera y dibuja el resultado del corte
@@ -61329,7 +61381,9 @@ function ponerAlDiaSiHaceFalta(area, turnos){
    entró o salió después de armarlas, el cuadro seguía mostrando a los de
    antes sin decir nada. Solo se mira de hoy en adelante. */
 function desfaseDe(area, turnos){
-  var hoy = isoDe(new Date());
+  /* Solo se mira desde el lunes SIGUIENTE: la semana que corre no se
+     rearma sola nunca (quien entra la pasa sin horario; lo hecho, hecho está). */
+  var hoy = sumarDias(lunesDe(''), 7);
   var vigentes = turnos.filter(function(t){ return t.fecha >= hoy; });
   if(!vigentes.length) return null;
   var miembros = miembrosDe(area).filter(function(m){
