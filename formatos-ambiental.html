@@ -107,6 +107,7 @@ header .logo{width:60px;height:60px;margin:-6px 0 -6px -2px;filter:drop-shadow(0
 
 /* ── INICIO ── */
 .fmts{display:grid;gap:10px}
+.fmt[hidden]{display:none}
 .fmt{display:flex;align-items:center;gap:12px;background:var(--tarjeta);border:1px solid var(--borde);border-radius:12px;padding:14px;text-align:left;cursor:pointer;width:100%}
 .fmt:active{background:var(--suave)}
 .fmt .cod{font-size:24px;font-weight:800;color:var(--verde);line-height:1.05;letter-spacing:-.3px;font-variant-numeric:tabular-nums}
@@ -708,6 +709,18 @@ function icoFmt(cod){
   var d = ICO_FMT[cod] || '<path d="' + HOJA_PATH + '" stroke="none" fill="currentColor"/>';
   return '<span class="fmt-ico" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + d + '</svg></span>';
 }
+/* Buscador de la pestaña principal: filtra las tarjetas sin repintar
+   (no pierde el foco), sin importar tildes ni mayúsculas. */
+var _buscaFmt = '';
+function sinTilde(t){ return String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); }
+function filtrarFmt(){
+  var q = sinTilde(_buscaFmt).trim().split(/\s+/).filter(Boolean), n = 0;
+  document.querySelectorAll('#vista .fmts .fmt[data-q]').forEach(function(b){
+    var ok = q.every(function(w){ return b.dataset.q.indexOf(w) >= 0; });
+    b.hidden = !ok; if(ok) n++;
+  });
+  var v = $('sinFmt'); if(v) v.hidden = n > 0;
+}
 function vistaInicio(){
   cab('Formatos Ambiental', 'Sistema de Gestión Ambiental');
   if(!F.length && !_cargando && P && !P.crear && !P.todo && !P.dias3 && !P.ejemplo){
@@ -729,15 +742,19 @@ function vistaInicio(){
       if(ab) extra = '<span class="chip-al">' + ab + ' ' + esc(f.abierta.txt || f.abierta.v.toLowerCase()) + '</span>';
     }
     if(borrador(f.cod)) extra += '<span class="chip-al">borrador</span>';
-    h += '<button class="fmt" onclick="ir(\'#/f/' + f.cod + '\')">' + icoFmt(f.cod) + '<div class="cuerpo"><div class="cod">' + esc(f.cod) + '</div>' +
+    h += '<button class="fmt" data-q="' + esc(sinTilde(f.cod + ' ' + f.nombre + ' ' + f.largo)) + '" onclick="ir(\'#/f/' + f.cod + '\')">' + icoFmt(f.cod) + '<div class="cuerpo"><div class="cod">' + esc(f.cod) + '</div>' +
       '<div class="nom">' + esc(f.largo) + '</div><div class="det">' + (ult ? 'Último: ' + fechaTxt(ult.cab.fecha) : (!_regsListos && !_cargado ? 'Cargando historial…' : 'Sin registros')) + extra + '</div></div>' +
       '<div class="n">' + (!_regsListos && !_cargado ? '<span class="cargando-n">…</span>' : rs.length) + '</div></button>';
   });
-  if(P.docs && D.length) h += '<button class="fmt docs" onclick="ir(\'#/docs\')">' + icoFmt('docs') + '<div class="cuerpo"><div class="cod">Documentos SGA</div>' +
+  if(P.docs && D.length) h += '<button class="fmt docs" data-q="documentos sga politica matrices planes informes formatos originales" onclick="ir(\'#/docs\')">' + icoFmt('docs') + '<div class="cuerpo"><div class="cod">Documentos SGA</div>' +
     '<div class="nom">Política, matrices, planes, informes y formatos originales</div></div><div class="n">' + (D.length + F.filter(function(f){ return f.doc; }).length) + '</div></button>';
-  var tarjNotas = tarjetaNotas();
-  $('vista').innerHTML = '<div id="instalar"></div>' + h.replace('<div class="fmts">', tarjNotas + '<div class="fmts">') + '</div>' + MARCA;
+  var tarjNotas = tarjetaNotas(), conFoco = document.activeElement && document.activeElement.id === 'buscaFmt';
+  var busca = '<input class="buscar" id="buscaFmt" type="search" placeholder="Buscar formato o código" aria-label="Buscar formato" value="' + esc(_buscaFmt) + '">';
+  $('vista').innerHTML = '<div id="instalar"></div>' + h.replace('<div class="fmts">', tarjNotas + busca + '<div class="fmts">') + '</div><div class="vacio" id="sinFmt" hidden>No hay formatos con esa búsqueda.</div>' + MARCA;
   $('abrirNotas').addEventListener('click', abrirNotas);
+  $('buscaFmt').addEventListener('input', function(){ _buscaFmt = this.value; filtrarFmt(); });
+  filtrarFmt();
+  if(conFoco){ var b = $('buscaFmt'); b.focus(); b.setSelectionRange(b.value.length, b.value.length); }
   pintarInstalar();
 }
 
@@ -1632,15 +1649,18 @@ function vistaDetalle(f, id){
   }
   if(puede) $('abrirAnular').addEventListener('click', function(){
     $('caja-anular').innerHTML = '<div class="campo"><label for="motivo">Motivo de la anulación <span class="req">*</span></label><textarea id="motivo" placeholder="Ej: registro duplicado"></textarea>' +
-      '<div class="ayuda">El registro deja de verse en la app, pero queda en la hoja marcado como anulado.</div></div>' +
+      '<div class="ayuda">El registro deja de verse en la app. En la hoja no se borra: sus valores quedan en notas de cada celda y las celdas vacías, con quién lo anuló.</div></div>' +
+      '<div class="campo"><label for="pinAn">PIN de administrador <span class="req">*</span></label><input type="password" id="pinAn" inputmode="numeric" autocomplete="off"></div>' +
       '<div class="errores" id="err-an" role="alert"></div><div style="display:flex;gap:10px"><button class="btn" id="noAnular" style="flex:1">Cancelar</button><button class="btn peligro" id="siAnular" style="flex:2">Confirmar anulación</button></div>';
     $('motivo').focus();
     $('noAnular').addEventListener('click', function(){ vistaDetalle(f, id); });
     $('siAnular').addEventListener('click', function(){
       var m = $('motivo').value.trim(), er = $('err-an');
       if(m.length < 5){ er.textContent = 'Escriba el motivo.'; er.classList.add('on'); return; }
+      var pin = $('pinAn').value.trim();
+      if(!pin){ er.textContent = 'Falta el PIN de administrador.'; er.classList.add('on'); $('pinAn').focus(); return; }
       var btn = this; btn.disabled = true; btn.textContent = 'Anulando…';
-      apiPost('anular', { formato: f.cod, id: r.id, motivo: m }).then(function(j){
+      apiPost('anular', { formato: f.cod, id: r.id, motivo: m, pin: pin }).then(function(j){
         if(j && j.ok){
           R[f.cod] = (R[f.cod] || []).filter(function(x){ return x.id !== r.id; });
           aviso('Registro anulado.'); ir('#/f/' + f.cod); cargar(); return;
