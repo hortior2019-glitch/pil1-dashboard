@@ -4190,6 +4190,22 @@ td .preop-fotos{margin-top:0;gap:4px;flex-wrap:nowrap}
 #panel-auditoria .cq-dato .t{height:12px;background:#eef0ea;border-radius:4px;overflow:hidden}
 #panel-auditoria .cq-dato .t i{display:block;height:100%;background:#c62828;border-radius:0 4px 4px 0}
 #panel-auditoria .cq-nota{font:12px var(--sans);color:#6b746d}
+/* Métricas del área (premios) y ventana de error del operario */
+#panel-auditoria .me-cfg{display:flex;flex-wrap:wrap;gap:8px 14px;margin:0 0 10px;font:12px var(--sans);color:#3b463e}
+#panel-auditoria .me-cfg label{display:flex;align-items:center;gap:5px}
+#panel-auditoria .me-cfg input{width:96px;padding:5px 7px;border:1px solid #d6d0c2;border-radius:3px;font:600 13px var(--sans);text-align:right;font-variant-numeric:tabular-nums}
+#panel-auditoria .me-cfg input.corto{width:58px}
+#panel-auditoria table.cq-tabla.me-tabla td:first-child,#panel-auditoria table.cq-tabla.me-tabla th:first-child{position:sticky;left:0;background:#fff;z-index:1}
+#panel-auditoria table.cq-tabla.me-tabla th{text-align:right}
+#panel-auditoria table.cq-tabla.me-tabla th:first-child{text-align:left}
+#panel-auditoria table.cq-tabla.me-tabla tfoot td{font-weight:700;border-top:2px solid #e2ddd0}
+#panel-auditoria .me-baja{color:#a61f1f;font-weight:700}
+#panel-auditoria .eo-cats{display:flex;flex-direction:column;gap:6px}
+#panel-auditoria .eo-cats label{display:flex;align-items:center;gap:9px;padding:9px 11px;border:1px solid var(--linea-fuerte);border-radius:4px;font:600 14px var(--sans);cursor:pointer;min-height:44px}
+#panel-auditoria .eo-cats label.activo{border-color:#c62828;background:#fdf0f0;color:#8a1c1c}
+#panel-auditoria .eo-cats label.fijo{opacity:.75;cursor:default}
+#panel-auditoria .eo-cats input{width:18px;height:18px}
+#panel-auditoria .eo-cats small{margin-left:auto;font:500 11.5px var(--sans);color:var(--tinta-suave)}
 @media (max-width:760px){
   #panel-auditoria #calidadIA{padding:0}
   #panel-auditoria .cq-dos{grid-template-columns:1fr}
@@ -7383,6 +7399,7 @@ a.act-sinfoto{color:#1c5636;border-style:solid;border-color:#1c5636}
   <button class="tb ia-apagar" id="btnIAApagar" style="display:none" title="Apagar la revisión IA: los ingresos nuevos se guardan igual, sin revisión ni consumo de créditos. Lo ya revisado conserva su banderín.">⏻ Apagar IA</button>
   <button class="tb ia-guia-btn" id="btnIAGuia" style="display:none" title="Lo lleva de una novedad IA a la siguiente: le muestra qué dato no coincide, lo que dice el baucher y le deja la corrección lista para aplicar con un clic.">▶ Guiarme</button>
   <button class="tb ia-reevaluar" id="btnIAReevaluar" style="display:none" title="Vuelve a mirar las novedades IA abiertas con las reglas de ahora. Las fotos leídas en las últimas 6 horas no se vuelven a cobrar.">↻ Re-evaluar novedades</button>
+  <button class="tb alerta" id="btnErrOp" title="Notificar un error del operario en el viaje seleccionado (Ctrl+E)">⚠ Error operario <kbd>Ctrl+E</kbd></button>
   <button class="tb ia-calidad" id="btnCalidad" title="Cuántos registros llegan bien ingresados y cuántos con errores: por dato, por operario y por operación">📊 Calidad de ingreso</button>
   <button class="tb ia-revisar" id="btnIARevisar" title="La IA revisa los últimos 5 registros. Los que ya revisó no se vuelven a cobrar: muestra lo que dijo y abre un ejemplo con su baucher.">Revisar 5 IA</button>
   <button class="tb ia-confirmar" id="btnIAConfirmar" style="display:none" title="Confirmar como revisada por usted la novedad IA de los viajes seleccionados (Ctrl+D)">Confirmar IA</button>
@@ -7614,6 +7631,22 @@ a.act-sinfoto{color:#1c5636;border-style:solid;border-color:#1c5636}
     <div class="modal-pie">
       <button class="tb" id="notaCancelar">Cancelar</button>
       <button class="tb primario" id="notaGuardar">Agregar</button>
+    </div>
+  </div>
+</div>
+
+<!-- notificar error del operario (Ctrl+E) -->
+<div class="velo" id="veloErrOp">
+  <div class="modal" style="max-width:480px">
+    <div class="modal-cab"><h2>Error del operario</h2></div>
+    <div class="modal-cuerpo">
+      <p class="ayuda" id="eoDestino" style="margin-top:0"></p>
+      <div id="eoCats" class="eo-cats"></div>
+      <textarea id="eoTexto" style="width:100%;min-height:70px;border:1px solid var(--linea-fuerte);border-radius:3px;padding:9px;margin-top:10px" placeholder="Detalle (opcional): qué estaba mal y cuál era el dato correcto"></textarea>
+    </div>
+    <div class="modal-pie">
+      <button class="tb" id="eoCancelar">Cancelar</button>
+      <button class="tb primario" id="eoGuardar">Guardar · Ctrl+Enter</button>
     </div>
   </div>
 </div>
@@ -43911,6 +43944,8 @@ _audDocOn('keydown', ev=>{
        navegador es "buscar siguiente", que aquí no aplica porque la
        grilla tiene su propio buscador. */
     if(k === 'g'){ ev.preventDefault(); alternarVisorFila(); return; }
+    /* Ctrl+E: notificar un error del operario en el viaje (placa, material, por fuera). */
+    if(k === 'e'){ ev.preventDefault(); abrirErrorOperario(); return; }
     if(k === 'o'){ ev.preventDefault(); copiarColorDeArriba(); return; }
     if(ev.code === 'Space'){ ev.preventDefault(); if(S.foco) seleccionarColumna(focoCol()); return; }
     return;   // Ctrl+C, Ctrl+X y Ctrl+V los atienden los eventos copy/cut/paste
@@ -46169,9 +46204,187 @@ function pintarCalidadIA(){
       ${cqTabla(porOperario, 'Por operario')}
     </div>
     ${cqTabla(porOperacion, 'Por operación')}`;
+  if(tot.total) $('cqCuerpo').insertAdjacentHTML('afterbegin', meSeccion(filas));
 }
 function abrirCalidadIA(){ $('calidadIA').classList.add('abierto'); pintarCalidadIA(); }
 function cerrarCalidadIA(){ $('calidadIA').classList.remove('abierto'); }
+
+/* ══ MÉTRICAS DEL ÁREA (premios de recepción) ════════════════════════
+   Lo mismo de la hoja "indicadores de cumplimiento de recepción", con los
+   viajes de la grilla:
+     viaje por fuera  el viaje lo añadió Operaciones (no entró por báscula):
+                      se cuenta solo, por la observación que deja el servidor.
+     placa mal /      los marca quien revisa con Ctrl+E (o el botón
+     material mal     "Error operario"). Queda como comentario en la celda,
+                      con la firma de quien lo marcó, y se puede anular.
+   Premio por errores: todos los errores pesan igual. Cada operario recibe
+   la bolsa en proporción a (errores del área − sus errores).
+   Cumplimiento, igual que la hoja: (puntos posibles − puntos perdidos × 10)
+   ÷ puntos posibles, con puntos posibles = viajes × puntos por viaje y los
+   errores ponderados. El × 10 es a propósito: castiga fuerte cada error. El premio de cumplimiento reparte su
+   bolsa según el cumplimiento de cada uno; mientras la bolsa esté vacía
+   no se reparte nada.
+   Pesos y bolsas no van escritos en el código: se editan en la ventana y
+   se guardan en este equipo. */
+const ME_MARCA = 'ERROR DE OPERARIO';
+const ME_CATS = {
+  fuera:    { nombre:'Viaje por fuera', col:0 },
+  placa:    { nombre:'Placa mal',       col:4 },
+  material: { nombre:'Material mal',    col:9 }
+};
+const ME_CFG_DEF = { pv:100, mult:10, fuera:100, placa:25, material:75, bolsaE:500000, bolsaC:'' };
+function meCfg(){
+  try{ return Object.assign({}, ME_CFG_DEF, JSON.parse(localStorage.getItem('horti_metricas_area') || '{}')); }
+  catch(e){ return Object.assign({}, ME_CFG_DEF); }
+}
+function meGuardarCfg(k, v){
+  const c = meCfg(); c[k] = v === '' ? '' : Number(v);
+  try{ localStorage.setItem('horti_metricas_area', JSON.stringify(c)); }catch(e){}
+}
+const meClave = t => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+/* Viaje añadido desde Operaciones: lo dice la observación (columna K) o la
+   nota de la columna A que deja el servidor al crearlo. */
+function meEsPorFuera(f){
+  return /a[ñn]adido (a mano )?desde Operaciones/i.test(String(f.v[10] || '') + ' ' + String((f.n && f.n[0]) || ''));
+}
+/* Estado de cada error en la fila: la última línea de la nota manda
+   (marcado o anulado). Lo marcado en esta sesión manda sobre la nota
+   mientras el servidor contesta. */
+function meErroresFila(f){
+  const r = {};
+  Object.keys(ME_CATS).forEach(k => {
+    const cat = ME_CATS[k];
+    let activo = false;
+    String((f.n && f.n[cat.col]) || '').split('\n').forEach(l => {
+      if(l.indexOf(ME_MARCA + ' ANULADO · ' + cat.nombre) > -1) activo = false;
+      else if(l.indexOf(ME_MARCA + ' · ' + cat.nombre) > -1) activo = true;
+    });
+    if(f._me && k in f._me) activo = f._me[k];
+    r[k] = activo;
+  });
+  if(meEsPorFuera(f)) r.fuera = true;
+  return r;
+}
+/* Operarios que ya registran viajes (columna Q), con su forma de escribirse
+   más usada. */
+function meOperariosConocidos(){
+  const cuenta = new Map();
+  S.filas.forEach(f => {
+    const n = String(f.v[16] || '').trim(); if(!n || f.bo) return;
+    const k = meClave(n), m = cuenta.get(k) || new Map();
+    m.set(n, (m.get(n) || 0) + 1); cuenta.set(k, m);
+  });
+  const out = new Map();
+  cuenta.forEach((m, k) => out.set(k, [...m.entries()].sort((a, b) => b[1] - a[1])[0][0]));
+  return out;
+}
+function calcularMetricasArea(filas){
+  const cfg = meCfg(), ops = new Map(); let sinOperario = 0;
+  filas.forEach(f => {
+    const nombre = String(f.v[16] || '').trim();
+    if(!nombre){ sinOperario++; return; }
+    const k = meClave(nombre);
+    const x = ops.get(k) || { k, nombre, viajes:0, fuera:0, placa:0, material:0 };
+    x.viajes++;
+    const e = meErroresFila(f);
+    Object.keys(ME_CATS).forEach(c => { if(e[c]) x[c]++; });
+    ops.set(k, x);
+  });
+  const lista = [...ops.values()];
+  const conocidos = meOperariosConocidos();
+  lista.forEach(x => {
+    x.nombre = conocidos.get(x.k) || x.nombre;
+    x.errores = x.fuera + x.placa + x.material;
+    x.perdidos = x.fuera * (Number(cfg.fuera) || 0) + x.placa * (Number(cfg.placa) || 0) + x.material * (Number(cfg.material) || 0);
+    x.posibles = x.viajes * (Number(cfg.pv) || 0);
+    x.cumpl = x.posibles ? 1 - x.perdidos * (Number(cfg.mult) || 0) / x.posibles : 0;
+  });
+  const E = lista.reduce((a, x) => a + x.errores, 0), n = lista.length;
+  const bolsaE = Number(cfg.bolsaE) || 0;
+  const bolsaC = cfg.bolsaC === '' ? null : Number(cfg.bolsaC) || 0;
+  const sumC = lista.reduce((a, x) => a + x.cumpl, 0);
+  lista.forEach(x => {
+    x.premioE = !n ? 0 : n === 1 || !E ? bolsaE / n : bolsaE * (E - x.errores) / ((n - 1) * E);
+    x.premioC = bolsaC === null ? null : sumC ? bolsaC * x.cumpl / sumC : 0;
+  });
+  lista.sort((a, b) => b.cumpl - a.cumpl || a.errores - b.errores || b.viajes - a.viajes);
+  const t = lista.reduce((a, x) => { ['viajes','fuera','placa','material','errores','perdidos','posibles'].forEach(c => a[c] += x[c]); return a; },
+    { viajes:0, fuera:0, placa:0, material:0, errores:0, perdidos:0, posibles:0 });
+  t.cumpl = t.posibles ? 1 - t.perdidos * (Number(cfg.mult) || 0) / t.posibles : 0;
+  return { cfg, lista, t, sinOperario, bolsaE, bolsaC };
+}
+const mePesos = v => '$' + Math.round(v).toLocaleString('es-CO');
+const mePct = v => (Math.round(v * 1000) / 10).toLocaleString('es-CO') + ' %';
+function meSeccion(filas){
+  const { cfg, lista, t, sinOperario, bolsaE, bolsaC } = calcularMetricasArea(filas);
+  const inp = (k, et, corto) => `<label>${et}<input type="number" min="0" step="any" inputmode="decimal" class="${corto ? 'corto' : ''}" data-me-cfg="${k}" value="${esc(cfg[k])}"${k === 'bolsaC' ? ' placeholder="sin definir"' : ''}></label>`;
+  const tile = (cls, v, extra, l, d) => `<div class="cq-tile ${cls}"><div class="v">${v}${extra ? '<small>' + extra + '</small>' : ''}</div><div class="l">${l}</div><div class="d">${d}</div></div>`;
+  const filasT = lista.map(x => `<tr>
+      <td>${esc(x.nombre)}</td><td class="n">${x.viajes}</td><td class="n">${x.fuera || ''}</td><td class="n">${x.placa || ''}</td><td class="n">${x.material || ''}</td>
+      <td class="n ${x.errores ? 'cq-err' : ''}">${x.errores}</td><td class="n">${mePesos(x.premioE)}</td>
+      <td class="n">${x.perdidos}</td><td class="n ${x.cumpl < t.cumpl ? 'me-baja' : ''}">${x.posibles ? mePct(x.cumpl) : '—'}</td>
+      <td class="n">${x.premioC === null ? '—' : mePesos(x.premioC)}</td></tr>`).join('');
+  return `<div class="cq-sec"><h4>Métricas del área<small>por operario · Ctrl+E en la grilla marca un error</small></h4>
+    <div class="cq-tiles" style="margin-bottom:10px">
+      ${tile('cq-neutro', t.viajes, sinOperario ? sinOperario + ' sin operario' : '', 'Viajes', lista.length + ' operarios')}
+      ${tile('cq-error', t.errores, '', 'Errores', t.fuera + ' por fuera · ' + t.placa + ' placa · ' + t.material + ' material')}
+      ${tile('cq-bien', t.posibles ? mePct(t.cumpl) : '—', '', 'Cumplimiento del área', t.perdidos + ' puntos perdidos de ' + t.posibles)}
+    </div>
+    <div class="me-cfg">
+      ${inp('pv', 'Puntos por viaje', 1)}${inp('mult', 'Multiplicador', 1)}${inp('fuera', 'Por fuera', 1)}${inp('placa', 'Placa', 1)}${inp('material', 'Material', 1)}
+      ${inp('bolsaE', 'Premio errores $')}${inp('bolsaC', 'Premio cumplimiento $')}
+    </div>
+    ${lista.length ? `<div class="cq-tabla-wrap"><table class="cq-tabla me-tabla">
+      <thead><tr><th>Operario</th><th>Viajes</th><th>Por fuera</th><th>Placa</th><th>Material</th><th>Errores</th><th title="Todos los errores pesan igual">Premio errores</th><th title="Errores ponderados">Pts perdidos</th><th>Cumplimiento</th><th>Premio cumpl.</th></tr></thead>
+      <tbody>${filasT}</tbody>
+      <tfoot><tr><td>Área</td><td class="n">${t.viajes}</td><td class="n">${t.fuera}</td><td class="n">${t.placa}</td><td class="n">${t.material}</td><td class="n">${t.errores}</td>
+        <td class="n">${mePesos(bolsaE)}</td><td class="n">${t.perdidos}</td><td class="n">${t.posibles ? mePct(t.cumpl) : '—'}</td><td class="n">${bolsaC === null ? '—' : mePesos(bolsaC)}</td></tr></tfoot>
+    </table></div>` : '<div class="cq-nota">No hay viajes con operario en el periodo.</div>'}
+  </div>`;
+}
+
+/* ── Ctrl+E: notificar (o anular) un error del operario en el viaje ── */
+function abrirErrorOperario(){
+  if(!S.foco){ aviso('Seleccione el viaje en la grilla.', true); return; }
+  const idx = S.vista[S.foco.vr], f = S.filas[idx];
+  if(!f || f.bo){ aviso('La fila está borrada.', true); return; }
+  const operario = String(f.v[16] || '').trim();
+  if(!operario){ aviso('Este viaje no tiene operario (columna Q). Escríbalo primero: el error queda a su nombre.', true); return; }
+  const e = meErroresFila(f), auto = meEsPorFuera(f), col = focoCol();
+  $('eoDestino').textContent = 'Fila ' + f.r + ' · manifiesto ' + (f.v[1] || '—') + ' · placa ' + (f.v[4] || '—') + ' · a cargo de ' + operario;
+  $('eoCats').innerHTML = Object.keys(ME_CATS).map(k => {
+    const fijo = k === 'fuera' && auto;
+    /* La celda donde estaba el foco sugiere la categoría. */
+    const marcar = e[k] || (k === 'placa' && col === 4) || (k === 'material' && col === 9);
+    return `<label class="${marcar ? 'activo' : ''} ${fijo ? 'fijo' : ''}"><input type="checkbox" data-eo="${k}" ${marcar ? 'checked' : ''} ${fijo ? 'disabled' : ''}>${ME_CATS[k].nombre}
+      <small>${fijo ? 'automático: añadido desde Operaciones' : e[k] ? 'ya marcado' : ''}</small></label>`;
+  }).join('');
+  $('eoTexto').value = '';
+  $('veloErrOp').dataset.idx = idx;
+  $('veloErrOp').classList.add('abierto');
+  setTimeout(() => { const i = $('eoCats').querySelector('input:not([disabled])'); if(i) i.focus(); }, 40);
+}
+function guardarErrorOperario(){
+  const idx = Number($('veloErrOp').dataset.idx), f = S.filas[idx];
+  if(!f) return;
+  const antes = meErroresFila(f), det = $('eoTexto').value.trim(), operario = String(f.v[16] || '').trim();
+  let n = 0;
+  $('eoCats').querySelectorAll('input[data-eo]:not([disabled])').forEach(i => {
+    const k = i.dataset.eo, cat = ME_CATS[k];
+    if(i.checked === antes[k]) return;
+    const txt = i.checked
+      ? ME_MARCA + ' · ' + cat.nombre + ' · a cargo de ' + operario + (det ? ' · ' + det : '')
+      : ME_MARCA + ' ANULADO · ' + cat.nombre + (det ? ' · ' + det : '');
+    cambiar(idx, cat.col, 'nota', txt);
+    f._me = f._me || {}; f._me[k] = i.checked; n++;
+  });
+  $('veloErrOp').classList.remove('abierto');
+  if(!n){ aviso('Sin cambios.'); return; }
+  if(!CFG.auto) enviarCola();
+  render();
+  aviso(n === 1 ? 'Error guardado a nombre de ' + operario + '.' : n + ' cambios guardados a nombre de ' + operario + '.');
+  if($('calidadIA').classList.contains('abierto')) pintarCalidadIA();
+}
 
 /* ══ BANDEJA DE NOVEDADES IA ═════════════════════════════════════════
    Una pantalla solo con los viajes con novedad (los más recientes arriba).
@@ -46683,6 +46896,14 @@ async function guardarViajeNuevo(){
   if(val('vjVacio') && vjNumero(val('vjVacio')) === null) faltan.push('peso vacío válido (o déjelo vacío)');
   if(!$('vjFotoManifiesto').files[0]) faltan.push('foto del manifiesto');
   if(faltan.length){ $('vjEstado').textContent = '⚠ Falta: ' + faltan.join(', ') + '.'; return; }
+  /* El operario tiene que ser uno de los que ya registran viajes (columna
+     Q), escrito igual: si no, sus errores quedan en otra fila de las
+     métricas. Uno nuevo del área se acepta solo confirmándolo. */
+  const opsArea = meOperariosConocidos(), kOp = meClave(val('vjOperario'));
+  if(opsArea.has(kOp)) $('vjOperario').value = opsArea.get(kOp);
+  else if(opsArea.size && !confirm('"' + val('vjOperario') + '" no aparece como operario en los viajes cargados.\n\nSi es un error de escritura, Cancelar y elíjalo de la lista.\n¿Es un operario nuevo del área?')){
+    $('vjEstado').textContent = '⚠ Elija el operario de la lista para que el viaje cuente en sus métricas.'; $('vjOperario').focus(); return;
+  }
   /* Un mismo id para todos los reintentos de este viaje: el servidor no
      lo crea dos veces aunque Google tarde en contestar. */
   if(!b.dataset.idCliente){
@@ -46994,6 +47215,19 @@ $('subirFotoInput').addEventListener('change', async (ev) => {
 $('btnPlaca2hSig').addEventListener('click', siguientePlaca2h);
 $('btnPlaca2hVer').addEventListener('click', mostrarPlacas2hOcultas);
 $('btnCalidad').addEventListener('click', abrirCalidadIA);
+$('btnErrOp').addEventListener('click', abrirErrorOperario);
+$('eoCancelar').addEventListener('click', () => $('veloErrOp').classList.remove('abierto'));
+$('eoGuardar').addEventListener('click', guardarErrorOperario);
+$('eoCats').addEventListener('change', ev => { const l = ev.target.closest('label'); if(l) l.classList.toggle('activo', ev.target.checked); });
+$('veloErrOp').addEventListener('keydown', ev => {
+  ev.stopPropagation();
+  if(ev.key === 'Escape') $('veloErrOp').classList.remove('abierto');
+  if(ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)){ ev.preventDefault(); guardarErrorOperario(); }
+});
+$('calidadIA').addEventListener('change', ev => {
+  const i = ev.target.closest('[data-me-cfg]');
+  if(i){ meGuardarCfg(i.dataset.meCfg, i.value.trim()); pintarCalidadIA(); }
+});
 $('cqCerrar').addEventListener('click', cerrarCalidadIA);
 $('calidadIA').addEventListener('click', ev => {
   if(ev.target === $('calidadIA')) return cerrarCalidadIA();
