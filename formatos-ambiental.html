@@ -271,6 +271,7 @@ header .logo{width:60px;height:60px;margin:-6px 0 -6px -2px;filter:drop-shadow(0
 .nota-por{font-size:12.5px;color:var(--gris);margin-top:4px;text-align:right}
 .pad{position:relative;border:1px solid var(--borde);border-radius:10px;background:#fff;height:190px;touch-action:none;overflow:hidden}
 .pad canvas{position:absolute;inset:0;width:100%;height:100%}
+.firma-pie{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:6px;font-size:12.5px;color:var(--gris)}
 .pad .guia{position:absolute;left:16px;right:16px;bottom:44px;border-top:1px dashed var(--gris2);pointer-events:none}
 .pad .ph{position:absolute;left:0;right:0;bottom:16px;text-align:center;font-size:13px;color:var(--gris2);pointer-events:none}
 .pad.firmado .ph{display:none}
@@ -1040,7 +1041,11 @@ function iniBorrador(f){
 function htmlCampo(f, c, v, pref, enLinea){
   var id = pref + c.k, req = c.req ? ' <span class="req">*</span>' : '', h = '';
   var oculto = c.si && !enLinea && (B.cab[c.si.k] || '') !== c.si.v;
-  if(c.t === 'firma') return '';
+  if(c.t === 'firma'){
+    if(enLinea) return '';
+    return '<div class="campo" id="c-' + id + '"><div class="et">' + esc(c.et) + req + '</div><div class="pad" id="pad-' + c.k + '"><canvas></canvas><div class="guia"></div><div class="ph">Firme aquí con el dedo</div></div>' +
+      '<div class="firma-pie"><span class="firma-gps"></span><button type="button" class="mini" data-limpiar="' + c.k + '" style="text-decoration:underline">Borrar firma</button></div></div>';
+  }
   h += '<div class="campo" id="c-' + id + '"' + (oculto ? ' hidden' : '') + '>';
   if(c.t === 'fijo') return h + '<div class="et">' + esc(c.et) + '</div><div class="fijo">' + esc(c.valor) + '</div></div>';
   if(c.t === 'periodo') return h + '<div class="et">' + esc(c.et) + '</div><div class="fijo" id="v-periodo">' + esc(periodoDe(B.cab.fecha) || '—') + '</div></div>';
@@ -1103,6 +1108,18 @@ function vistaForm(f){
     (puedeGuardar() ? '<button class="btn prim" id="enviar">Guardar registro</button>' : '') + '</div>';
   $('vista').innerHTML = h;
   var v = $('vista');
+  /* Firma de quien diligencia (formatos individuales), con sello GPS. */
+  _padsCab = {};
+  f.cab.forEach(function(c){
+    if(c.t !== 'firma' || !$('pad-' + c.k)) return;
+    var pd = padFirma($('pad-' + c.k), B.cab[c.k] || '');
+    pd.alFirmar(function(){ var png = pd.png(sesionUsuario && sesionUsuario.nombre); if(png){ B.cab[c.k] = png; guardarBorrador(); } });
+    _padsCab[c.k] = pd;
+  });
+  v.addEventListener('click', function(ev){
+    var b = ev.target.closest('[data-limpiar]'); if(!b) return;
+    var k = b.dataset.limpiar; if(_padsCab[k]) _padsCab[k].limpiar(); B.cab[k] = ''; guardarBorrador();
+  });
   v.addEventListener('input', function(ev){
     var k = ev.target.dataset.k; if(!k || ev.target.closest('.hoja')) return;
     var c = campo(f, k);
@@ -1188,13 +1205,19 @@ function pintarSuma(f){
 }
 
 /* ── HOJA DE UNA LÍNEA (asistente con su firma, o producto) ── */
-var _pad = null;
+var _pad = null, _padsCab = {};
+/* Pasa a B.cab la firma recién hecha; devuelve las que no tienen GPS. */
+function tomarFirmasCab(){
+  var sin = [];
+  for(var k in _padsCab){ var pd = _padsCab[k]; if(pd.sinGeo()) sin.push(k); else if(pd.nueva()) B.cab[k] = pd.png(sesionUsuario && sesionUsuario.nombre); }
+  return sin;
+}
 function abrirLinea(f, i){
   var l = i >= 0 ? B.lin[i] : {}, h = '<h3>' + (i >= 0 ? 'Editar ' : 'Agregar ') + esc(f.linNombre) + '</h3>';
   f.lin.forEach(function(c){ h += htmlCampo(f, c, l[c.k] || '', 'l-', true); });
   var conFirma = f.lin.some(function(c){ return c.t === 'firma'; });
   if(conFirma) h += '<div class="campo" id="c-l-firma"><div class="et">Firma <span class="req">*</span></div><div class="pad" id="pad"><canvas></canvas><div class="guia"></div><div class="ph">Firme aquí con el dedo</div></div>' +
-    '<div style="text-align:right"><button type="button" class="mini" id="limpiar" style="text-decoration:underline">Borrar firma</button></div></div>';
+    '<div class="firma-pie"><span class="firma-gps"></span><button type="button" class="mini" id="limpiar" style="text-decoration:underline">Borrar firma</button></div></div>';
   h += '<div class="errores" id="err-lin" role="alert"></div><div style="display:flex;gap:10px"><button class="btn" id="cancLin" style="flex:1">Cancelar</button><button class="btn prim" id="okLin" style="flex:2">' + (i >= 0 ? 'Guardar cambios' : 'Agregar') + '</button></div>';
   $('hoja').innerHTML = h;
   abrirHoja();
@@ -1217,7 +1240,9 @@ function abrirLinea(f, i){
   $('okLin').addEventListener('click', function(){
     var o = {}, faltan = [];
     f.lin.forEach(function(c){
-      if(c.t === 'firma'){ o[c.k] = _pad && !_pad.vacio() ? _pad.png() : ''; if(c.req && !o[c.k]){ faltan.push('firma'); $('c-l-firma').classList.add('falta'); } return; }
+      if(c.t === 'firma'){
+        if(_pad && _pad.sinGeo()){ faltan.push('ubicación GPS de la firma (active el GPS)'); $('c-l-firma').classList.add('falta'); return; }
+        o[c.k] = _pad && !_pad.vacio() ? _pad.png(($('l-nombre') || {}).value) : ''; if(c.req && !o[c.k]){ faltan.push('firma'); $('c-l-firma').classList.add('falta'); } return; }
       var e = $('l-' + c.k); o[c.k] = e ? e.value.trim() : '';
       if(c.req && !o[c.k]){ faltan.push(c.et.toLowerCase()); $('c-l-' + c.k).classList.add('falta'); }
       if(c.num && o[c.k] && !/^\d{4,12}$/.test(o[c.k])){ faltan.push(c.et.toLowerCase() + ' válida'); $('c-l-' + c.k).classList.add('falta'); }
@@ -1241,9 +1266,22 @@ function cerrarHoja(){
 }
 
 /* Panel de firma: trazo con el dedo, nítido en pantallas de alta
-   densidad; se exporta a 600 px de ancho con fondo blanco. */
+   densidad; se exporta a 600 px de ancho con fondo blanco. Al firmar se
+   pide la ubicación: la imagen sale con un sello (fecha, hora, GPS y
+   quién) pegado debajo del trazo, así la firma queda georreferenciada y
+   no se puede cambiar sin que se note. Sin GPS no se acepta la firma. */
+function geoFirma(){
+  return new Promise(function(res){
+    if(!navigator.geolocation) return res(null);
+    var otra = function(){ navigator.geolocation.getCurrentPosition(function(p){ res({ lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy }); }, function(){ res(null); }, { enableHighAccuracy: false, timeout: 15000, maximumAge: 300000 }); };
+    navigator.geolocation.getCurrentPosition(function(p){ res({ lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy }); }, otra, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+  });
+}
 function padFirma(caja, previa){
-  var cv = caja.querySelector('canvas'), ctx = cv.getContext('2d'), trazos = 0, dib = false, ult = null;
+  var cv = caja.querySelector('canvas'), ctx = cv.getContext('2d'), trazos = 0, nuevos = 0, dib = false, ult = null, geo = null, buscando = false;
+  var est = caja.parentNode.querySelector('.firma-gps');
+  function pintarEst(){ if(est) est.innerHTML = geo ? ICO_PIN + ' ' + esc(geoTxt(geo)) : buscando ? 'Buscando ubicación GPS…' : '<span style="color:var(--alerta)">Sin ubicación. Active el GPS del teléfono y permita la ubicación.</span>'; }
+  function buscar(){ if(geo || buscando) return; buscando = true; pintarEst(); geoFirma().then(function(g){ buscando = false; if(g) geo = g; pintarEst(); }); }
   function medir(){
     var r = caja.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
     cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
@@ -1255,22 +1293,38 @@ function padFirma(caja, previa){
     var im = new Image();
     im.onload = function(){ var r = caja.getBoundingClientRect(); ctx.drawImage(im, 0, 0, r.width, r.height); trazos = 1; caja.classList.add('firmado'); };
     im.src = previa;
-  }
+    if(est) est.innerHTML = ICO_PIN + ' Firma con sello GPS. Para cambiarla, bórrela y firme de nuevo.';
+  } else buscar();
   function pto(ev){ var r = cv.getBoundingClientRect(); return { x: ev.clientX - r.left, y: ev.clientY - r.top }; }
-  cv.addEventListener('pointerdown', function(ev){ dib = true; ult = pto(ev); cv.setPointerCapture(ev.pointerId); ctx.beginPath(); ctx.arc(ult.x, ult.y, 1.2, 0, 7); ctx.fill(); });
+  cv.addEventListener('pointerdown', function(ev){
+    if(previa && !nuevos){ return; }   /* una firma sellada no se retoca: se borra y se firma de nuevo */
+    buscar(); dib = true; ult = pto(ev); cv.setPointerCapture(ev.pointerId); ctx.beginPath(); ctx.arc(ult.x, ult.y, 1.2, 0, 7); ctx.fill();
+  });
   cv.addEventListener('pointermove', function(ev){
     if(!dib) return;
     var p = pto(ev); ctx.beginPath(); ctx.moveTo(ult.x, ult.y); ctx.lineTo(p.x, p.y); ctx.stroke(); ult = p;
-    trazos++; caja.classList.add('firmado'); caja.parentNode.classList.remove('falta');
+    trazos++; nuevos++; caja.classList.add('firmado'); caja.parentNode.classList.remove('falta');
   });
-  ['pointerup', 'pointercancel', 'pointerleave'].forEach(function(e){ cv.addEventListener(e, function(){ dib = false; }); });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(function(e){ cv.addEventListener(e, function(){ if(dib && _alFirmar) _alFirmar(); dib = false; }); });
+  var _alFirmar = null;
   return {
     vacio: function(){ return trazos < 3; },
-    limpiar: function(){ var r = caja.getBoundingClientRect(); ctx.clearRect(0, 0, r.width, r.height); trazos = 0; caja.classList.remove('firmado'); },
-    png: function(){
-      var w = 600, hh = Math.round(600 * cv.height / cv.width), o = document.createElement('canvas');
-      o.width = w; o.height = hh; var c2 = o.getContext('2d');
-      c2.fillStyle = '#fff'; c2.fillRect(0, 0, w, hh); c2.drawImage(cv, 0, 0, w, hh);
+    nueva: function(){ return nuevos >= 3; },
+    sinGeo: function(){ return nuevos >= 3 && !geo; },
+    alFirmar: function(fn){ _alFirmar = fn; },
+    limpiar: function(){ var r = caja.getBoundingClientRect(); ctx.clearRect(0, 0, r.width, r.height); trazos = 0; nuevos = 0; previa = null; caja.classList.remove('firmado'); buscar(); },
+    /* La firma ya sellada sale igual; una nueva lleva su sello. */
+    png: function(quien){
+      if(previa && !nuevos) return previa;
+      if(!geo) return '';
+      var w = 600, hh = Math.round(600 * cv.height / cv.width), banda = 46, o = document.createElement('canvas');
+      o.width = w; o.height = hh + banda; var c2 = o.getContext('2d');
+      c2.fillStyle = '#fff'; c2.fillRect(0, 0, w, hh + banda); c2.drawImage(cv, 0, 0, w, hh);
+      c2.fillStyle = '#E7EFE9'; c2.fillRect(0, hh, w, banda);
+      c2.fillStyle = '#1C5636'; c2.font = '600 13px Arial,sans-serif';
+      c2.fillText('Firmado ' + fechaHoraTxt(new Date()) + (quien ? ' · ' + String(quien).slice(0, 40) : ''), 8, hh + 18);
+      c2.font = '400 13px Arial,sans-serif';
+      c2.fillText('GPS ' + geoTxt(geo) + ' · Horti Organic SGA', 8, hh + 37);
       return o.toDataURL('image/png');
     }
   };
@@ -1386,35 +1440,148 @@ function pintarFotos(){
    el teléfono lo bloquea (no hubo toque reciente), se abre una hoja con
    un botón para enviarlo con un toque. Con fotos se usa la hoja de
    compartir del teléfono (WhatsApp no recibe imágenes por enlace). */
-function textoWa(info){
-  var f = info.f, cab = info.cab, t = ['*Horti Organic · SGA*', '*' + f.cod + ' · ' + f.nombre + '*'];
-  if(info.ejemplo) t.push('_EJEMPLO · no queda registrado_');
-  t.push((info.n ? 'N° ' + info.n + ' · ' : '') + 'Fecha ' + fechaTxt(cab.fecha || hoyISO()));
-  f.cab.forEach(function(c){
-    if(['fijo', 'cuenta', 'periodo', 'consec'].indexOf(c.t) >= 0 || c.k === 'fecha') return;
-    if(c.si && (cab[c.si.k] || '') !== c.si.v) return;
-    var v = valTxt(c, cab[c.k]); if(!v) return;
-    v = String(v); if(v.length > 180) v = v.slice(0, 177) + '…';
-    t.push(c.et + ': ' + v);
+/* Mensaje corto para el grupo: qué formato se llenó y lo esencial
+   (título, subtítulos, descripción y requisito si existen). El formato
+   completo va aparte como documento (imagen) y las fotos sueltas. */
+function camposVisibles(f, cab){
+  return f.cab.filter(function(c){
+    if(['periodo', 'consec', 'firma'].indexOf(c.t) >= 0) return false;
+    if(c.si && (cab[c.si.k] || '') !== c.si.v) return false;
+    return true;
   });
-  if(f.lin && info.lin.length){
-    t.push('', f.linTitulo + ': ' + info.lin.length);
-    info.lin.slice(0, 15).forEach(function(l){ var r = resLinea(f, l); t.push('• ' + (l[f.lin[0].k] || '') + (r ? ' — ' + r : '')); });
-    if(info.lin.length > 15) t.push('• … y ' + (info.lin.length - 15) + ' más');
-  }
-  if(info.fotos.length){
-    t.push('', 'Fotos: ' + info.fotos.length);
-    info.fotos.forEach(function(x, i){
-      t.push((i + 1) + '. ' + (x.modo === 'adjunto' ? 'Adjunta' : x.geo ? 'GPS ' + geoTxt(x.geo) + ' · https://maps.google.com/?q=' + x.geo.lat.toFixed(6) + ',' + x.geo.lon.toFixed(6) : 'Sin GPS'));
-    });
-  }
-  t.push('', 'Registró: ' + (sesionUsuario ? sesionUsuario.nombre : ''));
+}
+function valCab(f, c, info){
+  if(c.t === 'fijo') return c.valor || '';
+  if(c.t === 'cuenta') return String(info.lin.length);
+  return valTxt(c, info.cab[c.k]);
+}
+function corto(v, n){ v = String(v).replace(/\s+/g, ' ').trim(); return v.length > n ? v.slice(0, n - 1) + '…' : v; }
+function textoWa(info){
+  var f = info.f, cab = info.cab, vis = camposVisibles(f, cab);
+  var t = ['*Horti Organic · SGA*', '✅ Se llenó formato *' + f.nombre + '* (' + f.cod + ')' + (info.n ? ' · N° ' + info.n : '')];
+  if(info.ejemplo) t.push('_EJEMPLO · no queda registrado_');
+  t.push('📅 ' + fechaTxt(cab.fecha || hoyISO()) + (sesionUsuario ? ' · 👤 ' + sesionUsuario.nombre : ''));
+  var claves = [f.tit].concat(f.sub || [], f.der || [], ['descripcion', 'requisito'], f.abierta ? [f.abierta.k] : []), vistos = {};
+  claves.forEach(function(k){
+    if(!k || vistos[k] || k === 'fecha') return; vistos[k] = 1;
+    var c = vis.filter(function(x){ return x.k === k; })[0]; if(!c) return;
+    var v = valCab(f, c, info); if(!v) return;
+    t.push('• *' + c.et + ':* ' + corto(v, 160));
+  });
+  if(f.lin && info.lin.length) t.push('• *' + f.linTitulo + ':* ' + info.lin.length);
+  t.push('', '📄 Formato completo en el documento adjunto' + (info.fotos.length ? ' · 📷 ' + info.fotos.length + ' foto(s) aparte' : ''));
   return t.join('\n');
 }
+
+/* ── El formato diligenciado como documento (PNG tamaño carta) ── */
+function cargarImg(src){
+  return new Promise(function(ok){ if(!src) return ok(null); var i = new Image(); i.onload = function(){ ok(i); }; i.onerror = function(){ ok(null); }; i.src = src; });
+}
+function partirTexto(ctx, txt, ancho){
+  var out = [];
+  String(txt).split(/\n/).forEach(function(par){
+    var pal = par.split(/\s+/), l = '';
+    pal.forEach(function(p){
+      var prueba = l ? l + ' ' + p : p;
+      if(ctx.measureText(prueba).width <= ancho || !l){
+        while(ctx.measureText(prueba).width > ancho && prueba.length > 1){ var k = prueba.length - 1; while(k > 1 && ctx.measureText(prueba.slice(0, k)).width > ancho) k--; out.push(prueba.slice(0, k)); prueba = prueba.slice(k); }
+        l = prueba;
+      } else { out.push(l); l = p; }
+    });
+    out.push(l);
+  });
+  return out;
+}
+function documentoWa(info){
+  var f = info.f, cab = info.cab, vis = camposVisibles(f, cab);
+  var firmaCol = f.lin && f.lin.some(function(c){ return c.t === 'firma'; });
+  var cFir = f.cab.filter(function(c){ return c.t === 'firma'; })[0];
+  return Promise.all([cargarImg(cFir && /^data:image/.test(cab[cFir.k] || '') ? cab[cFir.k] : '')].concat((firmaCol ? info.lin : []).map(function(l){ return cargarImg(l.firma); }))).then(function(firmas){
+    var firmaCab = firmas.shift();
+    var W = 1240, M = 70, ETQ = 380, VAL = W - 2 * M - ETQ - 24, FUENTE = "'Source Sans 3','Segoe UI',Arial,sans-serif";
+    var cv = document.createElement('canvas'), ctx = cv.getContext('2d');
+    function dibujar(pintar){
+      var y = 0;
+      /* Encabezado */
+      ctx.font = '700 38px ' + FUENTE;
+      var tl = partirTexto(ctx, f.largo || f.nombre, W - 2 * M);
+      var hHead = 104 + (tl.length - 1) * 44 + 46;
+      if(pintar){
+        ctx.fillStyle = '#1C5636'; ctx.fillRect(0, 0, W, hHead);
+        ctx.fillStyle = '#fff'; ctx.font = '600 22px ' + FUENTE; ctx.fillText('HORTI ORGANIC · SISTEMA DE GESTIÓN AMBIENTAL', M, 56);
+        ctx.font = '700 38px ' + FUENTE; tl.forEach(function(s, i){ ctx.fillText(s, M, 104 + i * 44); });
+      }
+      y = hHead;
+      ctx.font = '600 24px ' + FUENTE;
+      if(pintar){ ctx.fillStyle = '#E7EFE9'; ctx.fillRect(0, y, W, 64); ctx.fillStyle = '#1C5636';
+        ctx.fillText(f.cod + (info.n ? '   ·   N° ' + info.n : '') + '   ·   Fecha ' + fechaTxt(cab.fecha || hoyISO()), M, y + 41); }
+      y += 64 + 30;
+      if(info.ejemplo){ if(pintar){ ctx.fillStyle = '#B3261E'; ctx.font = '700 26px ' + FUENTE; ctx.fillText('EJEMPLO · NO QUEDA REGISTRADO', M, y + 10); } y += 50; }
+      /* Campos */
+      vis.forEach(function(c){
+        if(c.k === 'fecha') return;
+        var v = valCab(f, c, info) || '—';
+        ctx.font = '600 22px ' + FUENTE; var le = partirTexto(ctx, c.et, ETQ);
+        ctx.font = '400 25px ' + FUENTE; var lv = partirTexto(ctx, v, VAL);
+        var h = Math.max(le.length * 28, lv.length * 33) + 28;
+        if(pintar){
+          ctx.fillStyle = '#5F6B63'; ctx.font = '600 22px ' + FUENTE; le.forEach(function(s, i){ ctx.fillText(s, M, y + 30 + i * 28); });
+          ctx.fillStyle = '#1B1B1B'; ctx.font = '400 25px ' + FUENTE; lv.forEach(function(s, i){ ctx.fillText(s, M + ETQ + 24, y + 30 + i * 33); });
+          ctx.fillStyle = '#D5E0D8'; ctx.fillRect(M, y + h - 2, W - 2 * M, 2);
+        }
+        y += h;
+      });
+      /* Líneas (asistentes, productos, elementos…) */
+      if(f.lin && info.lin.length){
+        y += 30;
+        if(pintar){ ctx.fillStyle = '#1C5636'; ctx.font = '700 28px ' + FUENTE; ctx.fillText(f.linTitulo + ' (' + info.lin.length + ')', M, y + 24); }
+        y += 50;
+        var anchoTxt = W - 2 * M - 60 - (firmaCol ? 240 : 0);
+        info.lin.forEach(function(l, i){
+          ctx.font = '600 24px ' + FUENTE; var lt = partirTexto(ctx, l[f.lin[0].k] || '', anchoTxt);
+          ctx.font = '400 21px ' + FUENTE; var r = resLinea(f, l), lr = r ? partirTexto(ctx, r, anchoTxt) : [];
+          var h = Math.max(lt.length * 30 + lr.length * 27, firmaCol ? 80 : 0) + 22;
+          if(pintar){
+            ctx.fillStyle = '#5F6B63'; ctx.font = '600 22px ' + FUENTE; ctx.fillText(String(i + 1), M, y + 28);
+            ctx.fillStyle = '#1B1B1B'; ctx.font = '600 24px ' + FUENTE; lt.forEach(function(s, j){ ctx.fillText(s, M + 60, y + 28 + j * 30); });
+            ctx.fillStyle = '#3D4A42'; ctx.font = '400 21px ' + FUENTE; lr.forEach(function(s, j){ ctx.fillText(s, M + 60, y + 28 + lt.length * 30 + j * 27); });
+            if(firmaCol){ var im = firmas[i]; if(im){ var k = Math.min(220 / im.width, 76 / im.height); ctx.drawImage(im, W - M - 220, y + 4, im.width * k, im.height * k); } else { ctx.fillStyle = '#B3261E'; ctx.font = '400 20px ' + FUENTE; ctx.fillText('Sin firma', W - M - 220, y + 40); } }
+            ctx.fillStyle = '#E3E9E5'; ctx.fillRect(M, y + h - 2, W - 2 * M, 2);
+          }
+          y += h;
+        });
+      }
+      /* Firma de quien diligencia, con su sello GPS */
+      if(cFir){
+        y += 30;
+        if(pintar){
+          ctx.fillStyle = '#5F6B63'; ctx.font = '600 22px ' + FUENTE; ctx.fillText(cFir.et, M, y + 22);
+          if(firmaCab){ var kf = Math.min(420 / firmaCab.width, 170 / firmaCab.height); ctx.drawImage(firmaCab, M, y + 36, firmaCab.width * kf, firmaCab.height * kf); ctx.strokeStyle = '#D5E0D8'; ctx.lineWidth = 2; ctx.strokeRect(M, y + 36, firmaCab.width * kf, firmaCab.height * kf); }
+          else { ctx.fillStyle = '#B3261E'; ctx.font = '400 22px ' + FUENTE; ctx.fillText('Sin firma', M, y + 70); }
+        }
+        y += 36 + 180;
+      }
+      /* Pie */
+      y += 40;
+      if(pintar){
+        ctx.fillStyle = '#5F6B63'; ctx.font = '400 21px ' + FUENTE;
+        ctx.fillText('Registró: ' + (sesionUsuario ? sesionUsuario.nombre : '—') + '   ·   Generado ' + fechaTxt(hoyISO()) + ' ' + ahoraHora(), M, y);
+        if(info.fotos.length) ctx.fillText('Evidencia fotográfica: ' + info.fotos.length + ' foto(s), enviadas aparte.', M, y + 30);
+      }
+      return y + 70;
+    }
+    cv.width = W; cv.height = 2000; var H = dibujar(false);
+    cv.width = W; cv.height = Math.max(H, 600);
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, cv.height);
+    dibujar(true);
+    return new Promise(function(ok){ cv.toBlob(function(b){ ok(b ? new File([b], f.cod + (info.n ? ' N' + info.n : '') + ' formato.png', { type: 'image/png' }) : null); }, 'image/png'); });
+  }).catch(function(){ return null; });
+}
 function archivosWa(info){
-  return Promise.all(info.fotos.map(function(x, i){
+  var fotos = Promise.all(info.fotos.map(function(x, i){
     return fetch(x.data).then(function(r){ return r.blob(); }).then(function(b){ return new File([b], info.f.cod + '-foto' + (i + 1) + '.jpg', { type: 'image/jpeg' }); }).catch(function(){ return null; });
-  })).then(function(l){ return l.filter(Boolean); });
+  }));
+  return Promise.all([documentoWa(info), fotos]).then(function(r){ return [r[0]].concat(r[1]).filter(Boolean); });
 }
 function abrirWhatsAppTexto(texto){
   var enc = encodeURIComponent(texto), cambio = false, marcar = function(){ cambio = true; };
@@ -1443,6 +1610,7 @@ function compartirWa(info, manual){
    compartir de una vez) y no pasa por el servicio: no queda en la hoja.
    El borrador se conserva por si quiere corregir y reenviar. */
 function enviarEjemplo(f){
+  tomarFirmasCab();
   var lin = B.lin.map(function(l){ var o = {}; for(var k in l) if(k !== '_falta') o[k] = l[k]; return o; });
   var info = { f: f, n: null, cab: B.cab, lin: lin, fotos: B.fotos || [], ejemplo: true };
   var b = $('enviarEj'); b.disabled = true;
@@ -1462,6 +1630,7 @@ function retroWa(info){
 function validar(f){
   var faltan = [];
   document.querySelectorAll('.campo.falta').forEach(function(x){ x.classList.remove('falta'); });
+  tomarFirmasCab().forEach(function(k){ faltan.push('ubicación GPS de la firma (active el GPS)'); var e = $('c-f-' + k); if(e) e.classList.add('falta'); });
   f.cab.forEach(function(c){
     if(['fijo', 'cuenta', 'periodo', 'consec'].indexOf(c.t) >= 0) return;
     if(c.si && (B.cab[c.si.k] || '') !== c.si.v) return;
@@ -1544,6 +1713,10 @@ function hojaRegistro(f, r){
     if(c.k === 'fecha' || c.t === 'consec') return;   /* ya van en el recuadro del código */
     var v = c.t === 'fijo' ? (r.cab[c.k] || c.valor) : r.cab[c.k];
     var t = valTxt(c, v);
+    if(c.t === 'firma'){
+      largas += '<div class="pf-c ancho"><span>' + esc(c.et) + '</span><div>' + (v === 'si' ? '<div id="fir-0"><button class="pf-firma" data-firma="0">Ver firma</button></div>' : '<span class="pf-vacio">—</span>') + '</div></div>';
+      return;
+    }
     if(f.abierta && c.k === f.abierta.k && t) t = '<span class="estado ' + (esAbierta(f, t) ? 'abierta' : 'cerrada') + '">' + esc(t) + '</span>';
     else t = t ? esc(t) : '<span class="pf-vacio">—</span>';
     var ancho = c.t === 'l' || String(v || '').length > 60;
