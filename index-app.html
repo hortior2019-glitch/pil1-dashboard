@@ -4200,7 +4200,10 @@ td .preop-fotos{margin-top:0;gap:4px;flex-wrap:nowrap}
 #panel-auditoria table.cq-tabla.me-tabla th:first-child{text-align:left}
 #panel-auditoria table.cq-tabla.me-tabla tfoot td{font-weight:700;border-top:2px solid #e2ddd0}
 #panel-auditoria .me-baja{color:#a61f1f;font-weight:700}
-#panel-auditoria .eo-cats{display:flex;flex-direction:column;gap:6px}
+#panel-auditoria .eo-cats{display:flex;flex-direction:column;gap:6px;max-height:46vh;overflow:auto}
+#panel-auditoria .me-pesos{margin:0 0 10px;font:12px var(--sans);color:#3b463e}
+#panel-auditoria .me-pesos summary{cursor:pointer;font-weight:700;padding:4px 0;min-height:32px}
+#panel-auditoria .me-pesos .me-cfg{margin-top:6px}
 #panel-auditoria .eo-cats label{display:flex;align-items:center;gap:9px;padding:9px 11px;border:1px solid var(--linea-fuerte);border-radius:4px;font:600 14px var(--sans);cursor:pointer;min-height:44px}
 #panel-auditoria .eo-cats label.activo{border-color:#c62828;background:#fdf0f0;color:#8a1c1c}
 #panel-auditoria .eo-cats label.fijo{opacity:.75;cursor:default}
@@ -46127,7 +46130,19 @@ function filasCalidadIA(periodo){
   const desde = periodo === 'hoy' ? hoy.getTime()
     : periodo === 'todo' ? 0
     : hoy.getTime() - (Number(periodo) - 1) * 86400000;
-  return S.filas.filter(f => !f.bo && (!desde || marcaMs(f.v[0]) >= desde));
+  return S.filas.filter(f => !f.bo && (!desde || cqFechaMs(f) >= desde));
+}
+/* Fecha del registro para los periodos. La marca temporal (A) a veces
+   llega sin hora ("1/12/2026"): marcaMs exige la hora y daba 0, y esos
+   viajes quedaban fuera de "7 días" y "30 días". Se acepta solo la fecha
+   y, si A está vacía, la fecha de disposición (C, 2026-12-01). */
+function cqFechaMs(f){
+  const t = marcaMs(f.v[0]);
+  if(t) return t;
+  const m = String(f.v[0] || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if(m) return new Date(+m[3], +m[2] - 1, +m[1]).getTime();
+  const c = String(f.v[2] || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return c ? new Date(+c[1], +c[2] - 1, +c[3]).getTime() : 0;
 }
 function calcularCalidadIA(filas){
   const nuevo = () => ({ total:0, bien:0, corregido:0, pendiente:0, ojo:0, fisico:0, sin:0, falsas:0 });
@@ -46203,7 +46218,8 @@ function pintarCalidadIA(){
         <div class="cq-nota" style="margin-top:6px">Cuenta cada dato corregido o todavía distinto al baucher.</div></div>
       ${cqTabla(porOperario, 'Por operario')}
     </div>
-    ${cqTabla(porOperacion, 'Por operación')}`;
+    `;
+  /* "Por operación" se quitó a pedido: aquí interesa el desempeño del operario. */
   if(tot.total) $('cqCuerpo').insertAdjacentHTML('afterbegin', meSeccion(filas));
 }
 function abrirCalidadIA(){ $('calidadIA').classList.add('abierto'); pintarCalidadIA(); }
@@ -46227,40 +46243,77 @@ function cerrarCalidadIA(){ $('calidadIA').classList.remove('abierto'); }
    Pesos y bolsas no van escritos en el código: se editan en la ventana y
    se guardan en este equipo. */
 const ME_MARCA = 'ERROR DE OPERARIO';
-const ME_CATS = {
-  fuera:    { nombre:'Viaje por fuera', col:0 },
-  placa:    { nombre:'Placa mal',       col:4 },
-  material: { nombre:'Material mal',    col:9 }
-};
+/* Categorías de error: viaje por fuera, foto no legible y UNA POR CADA
+   CAMPO del formulario de ingreso, con el nombre de su columna en la hoja
+   (si se agrega una columna al formulario, aparece sola). Quedan fuera las
+   columnas que llena el sistema, no el operario: A marca temporal,
+   O datos de operación, P alertas, Q el propio operario, R clonado,
+   S lote, T AHT, y las fotos (V–Y), que van en "Foto no legible".
+   Placa, material, tiquete, fecha y peso neto conservan su clave para que
+   los pesos ya escritos sigan valiendo. */
+const ME_NO_CAMPO = [0, 14, 15, 16, 17, 18, 19, 21, 22, 23, 24];
+const ME_FIJAS = { 1:['tiquete','Tiquete'], 2:['fecha','Fecha'], 4:['placa','Placa'], 7:['peso','Peso neto'], 9:['material','Material'] };
+const ME_COL_FOTO = 21;   /* Baucher I: ahí queda la nota de foto no legible */
+let ME_CATS = {}, ME_KEYS = [], ME_FIRMA_CAB = null;
+function meArmarCats(){
+  const cab = (S.headers || []).slice(0, 25);
+  const firma = cab.join('|');
+  if(firma === ME_FIRMA_CAB && ME_KEYS.length) return;
+  ME_FIRMA_CAB = firma;
+  const lindo = t => { t = String(t || '').trim().toLowerCase().replace(/_/g, ' '); return t.charAt(0).toUpperCase() + t.slice(1); };
+  const cats = { fuera: { nombre:'Viaje por fuera', col:0, corto:'Por fuera' },
+                 foto:  { nombre:'Foto no legible', col:ME_COL_FOTO, corto:'Foto' } };
+  for(let c = 1; c < Math.max(cab.length, 21); c++){
+    if(ME_NO_CAMPO.indexOf(c) > -1) continue;
+    const fija = ME_FIJAS[c];
+    const corto = fija ? fija[1] : lindo(cab[c]) || ('Columna ' + letraCol(c + 1));
+    cats[fija ? fija[0] : 'c' + c] = { nombre: corto + ' mal', col:c, corto };
+  }
+  ME_CATS = cats; ME_KEYS = Object.keys(cats);
+}
+/* Dato que la IA encontró distinto al baucher (corregido o sin resolver,
+   lo mismo que cuenta "Calidad de ingreso") → categoría del error. */
+const ME_DE_IA = { 1:'tiquete', 2:'fecha', 4:'placa', 7:'peso', 9:'material' };
+/* Pesos de la hoja de ejemplo (por fuera 100, placa 25, material 75). Los
+   demás campos quedan sin definir (0 puntos) hasta que se escriba uno; sí
+   cuentan para el premio por errores. */
 const ME_CFG_DEF = { pv:100, mult:10, fuera:100, placa:25, material:75, bolsaE:500000, bolsaC:'' };
 function meCfg(){
-  try{ return Object.assign({}, ME_CFG_DEF, JSON.parse(localStorage.getItem('horti_metricas_area') || '{}')); }
-  catch(e){ return Object.assign({}, ME_CFG_DEF); }
+  let c;
+  try{ c = Object.assign({}, ME_CFG_DEF, JSON.parse(localStorage.getItem('horti_metricas_area') || '{}')); }
+  catch(e){ c = Object.assign({}, ME_CFG_DEF); }
+  ME_KEYS.forEach(k => { if(!(k in c)) c[k] = ''; });
+  return c;
 }
 function meGuardarCfg(k, v){
   const c = meCfg(); c[k] = v === '' ? '' : Number(v);
   try{ localStorage.setItem('horti_metricas_area', JSON.stringify(c)); }catch(e){}
 }
 const meClave = t => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
-/* Viaje añadido desde Operaciones: lo dice la observación (columna K) o la
-   nota de la columna A que deja el servidor al crearlo. */
+/* Viaje que no entró por báscula: el servidor marca con "nueva" toda fila
+   creada a mano desde el tablero ("Viaje nuevo" y "Crear fila"). Por si
+   acaso, también se mira la observación (K) y la nota de la columna A. */
 function meEsPorFuera(f){
-  return /a[ñn]adido (a mano )?desde Operaciones/i.test(String(f.v[10] || '') + ' ' + String((f.n && f.n[0]) || ''));
+  if(f.nueva) return true;
+  return /a[ñn]adido (a mano )?desde Operaciones|creada a mano desde el tablero/i.test(String(f.v[10] || '') + ' ' + String((f.n && f.n[0]) || ''));
 }
 /* Estado de cada error en la fila: la última línea de la nota manda
    (marcado o anulado). Lo marcado en esta sesión manda sobre la nota
    mientras el servidor contesta. */
 function meErroresFila(f){
-  const r = {};
-  Object.keys(ME_CATS).forEach(k => {
+  meArmarCats();
+  const r = {}, ia = {};
+  const cl = f.ia ? clasificarCalidadIA(f) : null;
+  if(cl && (cl.tipo === 'corregido' || cl.tipo === 'pendiente')) (cl.cols || []).forEach(c => { if(ME_DE_IA[c]) ia[ME_DE_IA[c]] = true; });
+  ME_KEYS.forEach(k => {
     const cat = ME_CATS[k];
-    let activo = false;
+    let activo;   /* undefined: nadie lo marcó ni lo anuló a mano */
     String((f.n && f.n[cat.col]) || '').split('\n').forEach(l => {
       if(l.indexOf(ME_MARCA + ' ANULADO · ' + cat.nombre) > -1) activo = false;
       else if(l.indexOf(ME_MARCA + ' · ' + cat.nombre) > -1) activo = true;
     });
     if(f._me && k in f._me) activo = f._me[k];
-    r[k] = activo;
+    r[k] = activo === undefined ? !!ia[k] : activo;
   });
   if(meEsPorFuera(f)) r.fuera = true;
   return r;
@@ -46279,23 +46332,24 @@ function meOperariosConocidos(){
   return out;
 }
 function calcularMetricasArea(filas){
+  meArmarCats();
   const cfg = meCfg(), ops = new Map(); let sinOperario = 0;
   filas.forEach(f => {
     const nombre = String(f.v[16] || '').trim();
     if(!nombre){ sinOperario++; return; }
     const k = meClave(nombre);
-    const x = ops.get(k) || { k, nombre, viajes:0, fuera:0, placa:0, material:0 };
+    const x = ops.get(k) || ME_KEYS.reduce((o, c) => (o[c] = 0, o), { k, nombre, viajes:0 });
     x.viajes++;
     const e = meErroresFila(f);
-    Object.keys(ME_CATS).forEach(c => { if(e[c]) x[c]++; });
+    ME_KEYS.forEach(c => { if(e[c]) x[c]++; });
     ops.set(k, x);
   });
   const lista = [...ops.values()];
   const conocidos = meOperariosConocidos();
   lista.forEach(x => {
     x.nombre = conocidos.get(x.k) || x.nombre;
-    x.errores = x.fuera + x.placa + x.material;
-    x.perdidos = x.fuera * (Number(cfg.fuera) || 0) + x.placa * (Number(cfg.placa) || 0) + x.material * (Number(cfg.material) || 0);
+    x.errores = ME_KEYS.reduce((a, c) => a + x[c], 0);
+    x.perdidos = ME_KEYS.reduce((a, c) => a + x[c] * (Number(cfg[c]) || 0), 0);
     x.posibles = x.viajes * (Number(cfg.pv) || 0);
     x.cumpl = x.posibles ? 1 - x.perdidos * (Number(cfg.mult) || 0) / x.posibles : 0;
   });
@@ -46306,10 +46360,13 @@ function calcularMetricasArea(filas){
   lista.forEach(x => {
     x.premioE = !n ? 0 : n === 1 || !E ? bolsaE / n : bolsaE * (E - x.errores) / ((n - 1) * E);
     x.premioC = bolsaC === null ? null : sumC ? bolsaC * x.cumpl / sumC : 0;
+    /* Como la hoja: K = sus errores ÷ errores del área; M = su parte del premio. */
+    x.pctErr = E ? x.errores / E : 0;
+    x.pctPremio = !n ? 0 : n === 1 || !E ? 1 / n : (E - x.errores) / ((n - 1) * E);
   });
   lista.sort((a, b) => b.cumpl - a.cumpl || a.errores - b.errores || b.viajes - a.viajes);
-  const t = lista.reduce((a, x) => { ['viajes','fuera','placa','material','errores','perdidos','posibles'].forEach(c => a[c] += x[c]); return a; },
-    { viajes:0, fuera:0, placa:0, material:0, errores:0, perdidos:0, posibles:0 });
+  const sumables = ['viajes', 'errores', 'perdidos', 'posibles'].concat(ME_KEYS);
+  const t = lista.reduce((a, x) => { sumables.forEach(c => a[c] += x[c]); return a; }, sumables.reduce((o, c) => (o[c] = 0, o), {}));
   t.cumpl = t.posibles ? 1 - t.perdidos * (Number(cfg.mult) || 0) / t.posibles : 0;
   return { cfg, lista, t, sinOperario, bolsaE, bolsaC };
 }
@@ -46317,27 +46374,33 @@ const mePesos = v => '$' + Math.round(v).toLocaleString('es-CO');
 const mePct = v => (Math.round(v * 1000) / 10).toLocaleString('es-CO') + ' %';
 function meSeccion(filas){
   const { cfg, lista, t, sinOperario, bolsaE, bolsaC } = calcularMetricasArea(filas);
-  const inp = (k, et, corto) => `<label>${et}<input type="number" min="0" step="any" inputmode="decimal" class="${corto ? 'corto' : ''}" data-me-cfg="${k}" value="${esc(cfg[k])}"${k === 'bolsaC' ? ' placeholder="sin definir"' : ''}></label>`;
+  /* En la tabla solo las categorías con algún error en el periodo: son
+     casi veinte y no caben en un celular. */
+  const vis = ME_KEYS.filter(c => t[c]);
+  const inp = (k, et, corto) => `<label>${et}<input type="number" min="0" step="any" inputmode="decimal" class="${corto ? 'corto' : ''}" data-me-cfg="${k}" value="${esc(cfg[k])}"${cfg[k] === '' ? ' placeholder="—"' : ''}></label>`;
   const tile = (cls, v, extra, l, d) => `<div class="cq-tile ${cls}"><div class="v">${v}${extra ? '<small>' + extra + '</small>' : ''}</div><div class="l">${l}</div><div class="d">${d}</div></div>`;
   const filasT = lista.map(x => `<tr>
-      <td>${esc(x.nombre)}</td><td class="n">${x.viajes}</td><td class="n">${x.fuera || ''}</td><td class="n">${x.placa || ''}</td><td class="n">${x.material || ''}</td>
-      <td class="n ${x.errores ? 'cq-err' : ''}">${x.errores}</td><td class="n">${mePesos(x.premioE)}</td>
+      <td>${esc(x.nombre)}</td><td class="n">${x.viajes}</td>${vis.map(c => `<td class="n">${x[c] || ''}</td>`).join('')}
+      <td class="n ${x.errores ? 'cq-err' : ''}">${x.errores}</td><td class="n">${mePct(x.pctErr)}</td><td class="n">${mePct(x.pctPremio)}</td><td class="n">${mePesos(x.premioE)}</td>
       <td class="n">${x.perdidos}</td><td class="n ${x.cumpl < t.cumpl ? 'me-baja' : ''}">${x.posibles ? mePct(x.cumpl) : '—'}</td>
       <td class="n">${x.premioC === null ? '—' : mePesos(x.premioC)}</td></tr>`).join('');
   return `<div class="cq-sec"><h4>Métricas del área<small>por operario · Ctrl+E en la grilla marca un error</small></h4>
     <div class="cq-tiles" style="margin-bottom:10px">
       ${tile('cq-neutro', t.viajes, sinOperario ? sinOperario + ' sin operario' : '', 'Viajes', lista.length + ' operarios')}
-      ${tile('cq-error', t.errores, '', 'Errores', t.fuera + ' por fuera · ' + t.placa + ' placa · ' + t.material + ' material')}
+      ${tile('cq-error', t.errores, '', 'Errores', ME_KEYS.filter(c => t[c]).map(c => t[c] + ' ' + ME_CATS[c].corto.toLowerCase()).join(' · ') || 'ninguno')}
       ${tile('cq-bien', t.posibles ? mePct(t.cumpl) : '—', '', 'Cumplimiento del área', t.perdidos + ' puntos perdidos de ' + t.posibles)}
     </div>
     <div class="me-cfg">
-      ${inp('pv', 'Puntos por viaje', 1)}${inp('mult', 'Multiplicador', 1)}${inp('fuera', 'Por fuera', 1)}${inp('placa', 'Placa', 1)}${inp('material', 'Material', 1)}
+      ${inp('pv', 'Puntos por viaje', 1)}${inp('mult', 'Multiplicador', 1)}
       ${inp('bolsaE', 'Premio errores $')}${inp('bolsaC', 'Premio cumplimiento $')}
     </div>
+    <details class="me-pesos"${ME_KEYS.some(c => cfg[c] === '') ? '' : ''}><summary>Puntos por error · ${ME_KEYS.filter(c => cfg[c] === '').length} campos sin definir</summary>
+      <div class="me-cfg">${ME_KEYS.map(c => inp(c, ME_CATS[c].corto, 1)).join('')}</div>
+    </details>
     ${lista.length ? `<div class="cq-tabla-wrap"><table class="cq-tabla me-tabla">
-      <thead><tr><th>Operario</th><th>Viajes</th><th>Por fuera</th><th>Placa</th><th>Material</th><th>Errores</th><th title="Todos los errores pesan igual">Premio errores</th><th title="Errores ponderados">Pts perdidos</th><th>Cumplimiento</th><th>Premio cumpl.</th></tr></thead>
+      <thead><tr><th>Operario</th><th>Viajes</th>${vis.map(c => `<th>${esc(ME_CATS[c].corto)}</th>`).join('')}<th>Errores</th><th title="Sus errores ÷ errores del área">% de errores</th><th title="Su parte de la bolsa: (errores del área − sus errores) ÷ suma de todos">% del premio</th><th title="Todos los errores pesan igual">Premio errores</th><th title="Errores ponderados">Pts perdidos</th><th>Cumplimiento</th><th>Premio cumpl.</th></tr></thead>
       <tbody>${filasT}</tbody>
-      <tfoot><tr><td>Área</td><td class="n">${t.viajes}</td><td class="n">${t.fuera}</td><td class="n">${t.placa}</td><td class="n">${t.material}</td><td class="n">${t.errores}</td>
+      <tfoot><tr><td>Área</td><td class="n">${t.viajes}</td>${vis.map(c => `<td class="n">${t[c]}</td>`).join('')}<td class="n">${t.errores}</td><td class="n">${t.errores ? '100 %' : '—'}</td><td class="n">100 %</td>
         <td class="n">${mePesos(bolsaE)}</td><td class="n">${t.perdidos}</td><td class="n">${t.posibles ? mePct(t.cumpl) : '—'}</td><td class="n">${bolsaC === null ? '—' : mePesos(bolsaC)}</td></tr></tfoot>
     </table></div>` : '<div class="cq-nota">No hay viajes con operario en el periodo.</div>'}
   </div>`;
@@ -46351,13 +46414,14 @@ function abrirErrorOperario(){
   const operario = String(f.v[16] || '').trim();
   if(!operario){ aviso('Este viaje no tiene operario (columna Q). Escríbalo primero: el error queda a su nombre.', true); return; }
   const e = meErroresFila(f), auto = meEsPorFuera(f), col = focoCol();
+  const orden = ME_KEYS.slice().sort((a, b) => (ME_CATS[b].col === col && b !== 'fuera') - (ME_CATS[a].col === col && a !== 'fuera') || (e[b] - e[a]));
   $('eoDestino').textContent = 'Fila ' + f.r + ' · manifiesto ' + (f.v[1] || '—') + ' · placa ' + (f.v[4] || '—') + ' · a cargo de ' + operario;
-  $('eoCats').innerHTML = Object.keys(ME_CATS).map(k => {
+  $('eoCats').innerHTML = orden.map(k => {
     const fijo = k === 'fuera' && auto;
     /* La celda donde estaba el foco sugiere la categoría. */
-    const marcar = e[k] || (k === 'placa' && col === 4) || (k === 'material' && col === 9);
+    const marcar = e[k] || (k !== 'fuera' && ME_CATS[k].col === col);
     return `<label class="${marcar ? 'activo' : ''} ${fijo ? 'fijo' : ''}"><input type="checkbox" data-eo="${k}" ${marcar ? 'checked' : ''} ${fijo ? 'disabled' : ''}>${ME_CATS[k].nombre}
-      <small>${fijo ? 'automático: añadido desde Operaciones' : e[k] ? 'ya marcado' : ''}</small></label>`;
+      <small>${fijo ? 'automático: creado a mano en el tablero' : e[k] ? 'ya marcado' : ''}</small></label>`;
   }).join('');
   $('eoTexto').value = '';
   $('veloErrOp').dataset.idx = idx;
