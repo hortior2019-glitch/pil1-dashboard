@@ -12708,9 +12708,14 @@ html[data-ventas] body{background:
 /* Sub-formularios del menú (horas a medida y hora extra) */
 #per-mover-modal .rt-menu .rt-f2{display:block;font-size:10.5px;font-weight:700;letter-spacing:.4px;
   text-transform:uppercase;color:var(--ink-l);padding:6px 10px 2px;margin:0}
-#per-mover-modal .rt-menu .rt-f2 input,#per-mover-modal .rt-menu .rt-f2 select{display:block;width:100%;
+#per-mover-modal .rt-menu .rt-f2 input,#per-mover-modal .rt-menu .rt-f2 select,
+#per-mover-modal .rt-menu .rt-f2 textarea{display:block;width:100%;box-sizing:border-box;
   margin-top:3px;padding:7px 8px;font-size:13px;border:1px solid var(--rule);border-radius:7px;
   color:var(--ink);background:#fff;text-transform:none;font-weight:400;letter-spacing:0}
+#per-mover-modal .rt-menu .rt-f2 textarea{font:inherit;font-size:14px;resize:vertical;min-height:84px}
+#per-area-modal .tn-personas .cel{position:relative}
+#panel-personal .tn-personas .cel .cmt,#per-area-modal .tn-personas .cel .cmt{position:absolute;left:3px;bottom:2px;font-size:10px;line-height:1;
+  padding:2px 4px;border-radius:5px;background:rgba(255,255,255,.92);color:#1c5636;font-weight:800;cursor:help}
 #per-mover-modal .rt-menu .rt-f2row{display:flex;gap:7px;padding:0 10px}
 #per-mover-modal .rt-menu .rt-f2row .rt-f2{flex:1;padding-left:0;padding-right:0}
 #per-mover-modal .rt-menu .rt-f2err{font-size:11.5px;color:#b23b3b;padding:4px 10px 0;min-height:14px}
@@ -57333,6 +57338,15 @@ function rotMenuPrincipal(m, id){
     })() +
     '<button type="button" class="rt-menu-it" data-mextra="1">Agregar hora extra…' +
       '<span>' + (esVacia || t.fijo ? 'un bloque aparte, con su horario' : 'antes, después o un bloque aparte') + '</span></button>' +
+    (function(){
+      /* Una explicación de la jornada que sale en la liquidación de nómina. */
+      var c = comentarioDe(ROT.area, t.persona, fecha);
+      return '<div class="rt-menu-rot">Comentario</div>' +
+        '<button type="button" class="rt-menu-it' + (c ? ' on' : '') + '" data-mcoment="1">' +
+        (c ? 'Editar comentario…' : 'Agregar comentario…') +
+        '<span>' + (c ? esc(c.comentario.length > 60 ? c.comentario.slice(0, 60) + '…' : c.comentario)
+                      : 'explicación de la jornada; sale en la liquidación') + '</span></button>';
+    })() +
     (!esVacia && !t.fijo ? (otros.length
       ? '<div class="rt-menu-rot">Cambiarlo con</div>' + otros.map(function(p){
           var o = ROT.celdas[p.clave + '|' + fecha];
@@ -57394,6 +57408,9 @@ function rotMenuPrincipal(m, id){
   });
   m.querySelectorAll('[data-mjust]').forEach(function(b){
     b.onclick = function(){ rotMenuJustificar(m, id); };
+  });
+  m.querySelectorAll('[data-mcoment]').forEach(function(b){
+    b.onclick = function(){ rotMenuComentario(m, id); };
   });
   m.querySelectorAll('[data-mswap]').forEach(function(b){
     b.onclick = function(){
@@ -57630,6 +57647,64 @@ function rotMenuJustificar(m, id){
       })
       .catch(function(e){ rotAvisoGuardando(''); alert(e.message || 'No se pudo guardar la justificación.'); });
   };
+}
+
+/* ── COMENTARIO DE LA JORNADA ──────────────────────────────────────
+   Una explicación de ese día (por qué salió antes, qué pasó con el
+   turno). No cambia horas ni turnos: se guarda aparte y sale en la
+   liquidación de la quincena junto a las horas extra. */
+function rotMenuComentario(m, id){
+  var t = ROT.celdas[id];
+  var area = ROT.area;
+  var c = comentarioDe(area, t.persona, t.fecha);
+  var per = ROT.gente.filter(function(p){ return p.clave === t.persona; })[0];
+  var nombre = t.nombre || (per && per.nombre) || t.persona;
+  m.innerHTML =
+    '<div class="rt-menu-tit">Comentario · ' + esc(nombre) + ' · ' + esc(fechaCorta(t.fecha)) + '</div>' +
+    '<label class="rt-f2">Comentario de la jornada' +
+      '<textarea id="rc-txt" maxlength="400" rows="4" placeholder="Ej.: salió a las 3 p. m. por cita médica">' +
+      esc(c ? c.comentario : '') + '</textarea></label>' +
+    (c ? '<div class="rt-just-info">Anotado por ' + esc(c.quien || 'sin identificar') + (c.cuando ? ' · ' + esc(c.cuando) : '') + '</div>' : '') +
+    '<div class="rt-f2err" id="rc-err"></div>' +
+    '<div class="rt-f2acc">' +
+      '<button type="button" class="rt-f2cancel" data-rccancel="1">Volver</button>' +
+      (c ? '<button type="button" class="rt-f2cancel" data-rcquitar="1">Quitar</button>' : '') +
+      '<button type="button" class="rt-f2ok" data-rcok="1">Guardar comentario</button>' +
+    '</div>';
+  rotMenuNoCerrar(m); rotMenuPos(m);
+  var caja = document.getElementById('rc-txt');
+  try { caja.focus(); } catch(e){}
+  var enviar = function(texto){
+    var err = document.getElementById('rc-err');
+    texto = String(texto || '').replace(/\s+/g, ' ').trim();
+    if(!texto && !c){ err.textContent = 'Escriba el comentario.'; return; }
+    err.textContent = '';
+    var cuerpo = { accion:'perComentarioGuardar', area: area, fecha: t.fecha, persona: t.persona,
+                   nombre: nombre, comentario: texto, quien: quienSoy() };
+    rotCerrarMenu();
+    rotAvisoGuardando(texto ? 'Guardando el comentario…' : 'Quitando el comentario…');
+    pedir(cuerpo, 60).then(function(d){
+      rotAvisoGuardando('');
+      if(!d || !d.success) throw new Error((d && d.error) || 'No se pudo guardar el comentario.');
+      var mapa = COMENT[area] || (COMENT[area] = {});
+      var k = t.persona + '|' + t.fecha;
+      if(texto) mapa[k] = { area: area, fecha: t.fecha, persona: t.persona, nombre: nombre,
+                            comentario: texto, quien: d.quien || cuerpo.quien, cuando: '' };
+      else delete mapa[k];
+      /* El cuadro del área muestra la marca del comentario. */
+      if(AREA_VIENDO === area && $p('ar-turnos') && typeof cuadroMes === 'function'){
+        var clave = area + '|' + semanasDelCuadro(MES_VIENDO)[0];
+        $p('ar-turnos').innerHTML = cuadroMes(area, P.turnos[clave] || []);
+        repintarDesglose(); engancharMes();
+      }
+      var ok = $p('rt-ok');
+      if(ok){ ok.textContent = '✓ ' + (texto ? 'Comentario guardado: ' : 'Comentario quitado: ') + nombre + ', ' + fechaCorta(t.fecha) + '.'; ok.style.display = ''; }
+    }).catch(function(e){ rotAvisoGuardando(''); alert(e.message || 'No se pudo guardar el comentario.'); });
+  };
+  m.querySelector('[data-rccancel]').onclick = function(){ rotMenuPrincipal(m, id); };
+  var bq = m.querySelector('[data-rcquitar]');
+  if(bq) bq.onclick = function(){ if(confirm('¿Quitar el comentario de esta jornada?')) enviar(''); };
+  m.querySelector('[data-rcok]').onclick = function(){ enviar(caja.value); };
 }
 
 /* Manda la hora extra al backend (perExtraGuardar) y refresca el cuadro.
@@ -58591,6 +58666,10 @@ function escribirExcelQuincena(d, fotos, caras){
     .filter(function(x){ return enPeriodo(x.fecha); });
   d.turnos = (d.turnos || []).filter(function(t){ return enPeriodo(t.fecha); });
   d.extras = (d.extras || []).filter(function(e){ return enPeriodo(e.fecha); });
+  /* Los comentarios de jornada: la explicación de un día, como las horas extra. */
+  var comentarios = (d.comentarios || []).filter(function(c){ return c.comentario && enPeriodo(c.fecha); });
+  var comDia = {};
+  comentarios.forEach(function(c){ comDia[c.area + '|' + c.persona + '|' + c.fecha] = c; });
 
   /* Las horas extra, por persona y día, para cruzarlas con el turno. */
   var porDia = {};
@@ -58638,7 +58717,8 @@ function escribirExcelQuincena(d, fotos, caras){
       'Motivo extra': ex ? ex.motivos.join(' · ') : (t._liq.ed + t._liq.en ? 'Sin novedad' : ''),
       'Novedad': novDia[k] || '',
       'Festivo': perEsFestivoCO(t.fecha) ? 'SI' : '',
-      'Ajuste': t.ajuste || ''
+      'Ajuste': t.ajuste || '',
+      'Comentario': (comDia[t.area + '|' + t.persona + '|' + t.fecha] || {}).comentario || ''
     };
   });
 
@@ -58894,7 +58974,7 @@ function escribirExcelQuincena(d, fotos, caras){
             fila.push(nov || t.turno);
             pintaCeldas.push({ c: 2 + i, e: relleno('D9D9D9', '555555', false) });
           } else if(t && hDia){
-            var txtDia = liqTextoDia(lista);
+            var txtDia = liqTextoDia(lista) + (comDia[nombreArea + '|' + claveP + '|' + f] ? '\nCon comentario' : '');
             fila.push(txtDia);
             lineasFila = Math.max(lineasFila, txtDia.split('\n').length);
             s.dias++; s.horas += hDia;
@@ -58947,11 +59027,16 @@ function escribirExcelQuincena(d, fotos, caras){
         return A.gente[v.persona] && sm.dias.some(function(f){ return f >= v.desde && f <= v.hasta; });
       });
       vacia();
-      var rJ = poner(['Horas extra y novedades de esta semana']);
+      var comsSem = comentarios.filter(function(c){
+        return c.area === nombreArea && A.gente[c.persona] && sm.dias.indexOf(c.fecha) >= 0;
+      }).sort(function(x, y){
+        return String(A.gente[x.persona].nombre).localeCompare(String(A.gente[y.persona].nombre), 'es') || String(x.fecha).localeCompare(String(y.fecha));
+      });
+      var rJ = poner(['Horas extra, novedades y comentarios de esta semana']);
       for(var cj = 0; cj < COLS; cj++) pintar.push({ r: rJ, c: cj, e: relleno('FFF1C9', '5B4300', true) });
       juntar(rJ, 0, COLS - 1);
-      if(!deSemana.length && !novsSem.length){
-        var rNo = poner(['Esta semana no hubo horas extra ni novedades en el área.']);
+      if(!deSemana.length && !novsSem.length && !comsSem.length){
+        var rNo = poner(['Esta semana no hubo horas extra, novedades ni comentarios en el área.']);
         pintar.push({ r: rNo, c: 0, e: { font:{ italic:true, sz:10, name:'Calibri' } } });
         juntar(rNo, 0, COLS - 1);
       } else {
@@ -58965,6 +59050,11 @@ function escribirExcelQuincena(d, fotos, caras){
                     liqFecha(v.desde) + (v.hasta !== v.desde ? ' a ' + liqFecha(v.hasta) : ''), '—',
                     'Registrada en Personal' + (v.registrado ? ' el ' + v.registrado : ''),
                     v.nota || 'Sin nota registrada', 'No suma horas'], ESTILO_JUST);
+        });
+        comsSem.forEach(function(c){
+          filaJust([A.gente[c.persona].nombre, 'Comentario', liqFecha(c.fecha), '—',
+                    'Comentario de la jornada', c.comentario,
+                    'Anotado por ' + (c.quien || 'sin identificar') + (c.cuando ? ' · ' + c.cuando : '')], ESTILO_JUST);
         });
       }
       vacia();
@@ -59047,7 +59137,7 @@ function escribirExcelQuincena(d, fotos, caras){
 
   var wsD = XLSX.utils.json_to_sheet(detalle);
   wsD['!cols'] = [{wch:18},{wch:12},{wch:30},{wch:18},{wch:11},{wch:10},{wch:14},{wch:9},{wch:9},
-                  {wch:13},{wch:8},{wch:9},{wch:10},{wch:11},{wch:13},{wch:9},{wch:10},{wch:44},{wch:13},{wch:26},{wch:14},{wch:8},{wch:22}];
+                  {wch:13},{wch:8},{wch:9},{wch:10},{wch:11},{wch:13},{wch:9},{wch:10},{wch:44},{wch:13},{wch:26},{wch:14},{wch:8},{wch:22},{wch:50}];
   XLSX.utils.book_append_sheet(wb, wsD, 'Detalle');
 
   var nombreArchivo = 'quincena_' + d.desde + '_a_' + d.hasta + '.xlsx';
@@ -59592,6 +59682,7 @@ function adelantarTurnos(){
       .then(function(d){
         P.turnos[x.area + '|' + x.desde] = d.turnos || [];
         if(d.extras) EXTRAS[x.area] = d.extras;
+        ponerComentarios(x.area, d);
         guardarLocal();
         /* Si justo se está mirando esa área, se repinta con lo traído. */
         if(AREA_VIENDO === x.area) verMes(x.area, mes);
@@ -61580,6 +61671,7 @@ function verMes(area, fecha, forzar){
     .then(function(d){
       var t = d.turnos || [];
       if(d.extras) EXTRAS[area] = d.extras;
+      ponerComentarios(area, d);
       FRESCO[clave] = Date.now();
       ESTADO_TURNOS = '';
       if(!P.turnos[clave] || JSON.stringify(t) !== JSON.stringify(P.turnos[clave])) pintarlo(t);
@@ -61726,6 +61818,23 @@ function cuadroPrevio(cuerpo, lunes){
 /* Las horas extra anotadas de cada área, para saber si están planeadas
    o aprobadas y quién las movió. */
 var EXTRAS = {};
+/* Los comentarios de jornada de cada área: { 'persona|fecha': { comentario, quien, cuando } }.
+   Llegan con los turnos del rango y salen en la liquidación de la quincena. */
+var COMENT = {};
+function ponerComentarios(area, d){
+  if(!d || !d.comentarios) return;
+  var m = COMENT[area] || (COMENT[area] = {});
+  /* Lo del rango que vino reemplaza lo de ese rango: si alguien lo quitó
+     en otro equipo, aquí también se va. */
+  Object.keys(m).forEach(function(k){
+    var f = k.split('|')[1];
+    if((!d.desde || f >= d.desde) && (!d.hasta || f <= d.hasta)) delete m[k];
+  });
+  d.comentarios.forEach(function(c){ m[c.persona + '|' + c.fecha] = c; });
+}
+function comentarioDe(area, persona, fecha){
+  return (COMENT[area] || {})[persona + '|' + fecha] || null;
+}
 /* El nombre de quien está usando el tablero: es lo que queda anotado en
    cada movimiento de horas extra. */
 function quienSoy(){
@@ -62154,6 +62263,10 @@ function tablaSemana(turnos, semana, ausentes){
         if(exA) esquinas += marcaExtra('antes', exA);
         if(exD) esquinas += marcaExtra('despues', exD);
       }
+      /* El comentario de la jornada: una marca abajo, con el texto al pasar. */
+      var cmt = comentarioDe(area, clave, f);
+      if(cmt) esquinas += '<span class="cmt" title="Comentario: ' + esc(cmt.comentario) +
+        (cmt.quien ? ' · ' + esc(cmt.quien) : '') + '">Nota</span>';
       /* Festivo: sin turno se paga sin venir (rojo pálido); con turno
          trabajó en festivo (rojo fuerte, HE). */
       var esFest = perEsFestivoCO(f);
