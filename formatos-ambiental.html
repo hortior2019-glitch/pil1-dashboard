@@ -953,7 +953,7 @@ function vistaLista(f){
   var q = _busca[f.cod] || '';
   $('vista').innerHTML = lineaEstado() +
     '<input class="buscar" id="buscar" type="search" placeholder="Buscar en ' + esc(f.nombre.toLowerCase()) + '" value="' + esc(q) + '">' +
-    (!veHistorial() ? '<div class="nivel-av">No tiene el permiso de ver el historial.</div>' : !P.todo ? '<div class="nivel-av">Ve lo registrado en los últimos 3 días.</div>' : '') +
+    (!veHistorial() ? '<div class="nivel-av">No tiene el permiso de ver el historial.</div>' : !P.todo && f.reservado ? '<div class="nivel-av">El historial de este formato solo lo ve quien tiene el historial completo.</div>' : !P.todo ? '<div class="nivel-av">Ve lo registrado en los últimos 3 días.</div>' : '') +
     '<div id="lista"></div>' +
     (puedeForm() ? '<button class="fab" onclick="ir(\'#/f/' + f.cod + '/nuevo\')">' + ICO_MAS + (borrador(f.cod) ? 'Seguir borrador' : puedeGuardar() ? 'Nuevo registro' : 'Llenar ejemplo') + '</button>' : '');
   $('buscar').addEventListener('input', function(){ _busca[f.cod] = this.value; pintarLista(f); });
@@ -1469,7 +1469,7 @@ function textoWa(info){
     t.push('• *' + c.et + ':* ' + corto(v, 160));
   });
   if(f.lin && info.lin.length) t.push('• *' + f.linTitulo + ':* ' + info.lin.length);
-  t.push('', '📄 Formato completo en el documento adjunto' + (info.fotos.length ? ' · 📷 ' + info.fotos.length + ' foto(s) aparte' : ''));
+  t.push('', '📄 Formato diligenciado en PDF adjunto' + (info.fotos.length ? ' · 📷 ' + info.fotos.length + ' foto(s) aparte' : ''));
   return t.join('\n');
 }
 
@@ -1500,8 +1500,9 @@ function documentoWa(info){
     var firmaCab = firmas.shift();
     var W = 1240, M = 70, ETQ = 380, VAL = W - 2 * M - ETQ - 24, FUENTE = "'Source Sans 3','Segoe UI',Arial,sans-serif";
     var cv = document.createElement('canvas'), ctx = cv.getContext('2d');
+    var cortes = [];
     function dibujar(pintar){
-      var y = 0;
+      var y = 0; cortes = [];
       /* Encabezado */
       ctx.font = '700 38px ' + FUENTE;
       var tl = partirTexto(ctx, f.largo || f.nombre, W - 2 * M);
@@ -1529,7 +1530,7 @@ function documentoWa(info){
           ctx.fillStyle = '#1B1B1B'; ctx.font = '400 25px ' + FUENTE; lv.forEach(function(s, i){ ctx.fillText(s, M + ETQ + 24, y + 30 + i * 33); });
           ctx.fillStyle = '#D5E0D8'; ctx.fillRect(M, y + h - 2, W - 2 * M, 2);
         }
-        y += h;
+        y += h; cortes.push(y);
       });
       /* Líneas (asistentes, productos, elementos…) */
       if(f.lin && info.lin.length){
@@ -1548,12 +1549,12 @@ function documentoWa(info){
             if(firmaCol){ var im = firmas[i]; if(im){ var k = Math.min(220 / im.width, 76 / im.height); ctx.drawImage(im, W - M - 220, y + 4, im.width * k, im.height * k); } else { ctx.fillStyle = '#B3261E'; ctx.font = '400 20px ' + FUENTE; ctx.fillText('Sin firma', W - M - 220, y + 40); } }
             ctx.fillStyle = '#E3E9E5'; ctx.fillRect(M, y + h - 2, W - 2 * M, 2);
           }
-          y += h;
+          y += h; cortes.push(y);
         });
       }
       /* Firma de quien diligencia, con su sello GPS */
       if(cFir){
-        y += 30;
+        y += 30; cortes.push(y);
         if(pintar){
           ctx.fillStyle = '#5F6B63'; ctx.font = '600 22px ' + FUENTE; ctx.fillText(cFir.et, M, y + 22);
           if(firmaCab){ var kf = Math.min(420 / firmaCab.width, 170 / firmaCab.height); ctx.drawImage(firmaCab, M, y + 36, firmaCab.width * kf, firmaCab.height * kf); ctx.strokeStyle = '#D5E0D8'; ctx.lineWidth = 2; ctx.strokeRect(M, y + 36, firmaCab.width * kf, firmaCab.height * kf); }
@@ -1573,9 +1574,51 @@ function documentoWa(info){
     cv.width = W; cv.height = 2000; var H = dibujar(false);
     cv.width = W; cv.height = Math.max(H, 600);
     ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, cv.height);
-    dibujar(true);
-    return new Promise(function(ok){ cv.toBlob(function(b){ ok(b ? new File([b], f.cod + (info.n ? ' N' + info.n : '') + ' formato.png', { type: 'image/png' }) : null); }, 'image/png'); });
+    dibujar(true); cv._cortes = cortes;
+    var pdf = canvasAPdf(cv);
+    return new File([pdf], f.cod + (info.n ? ' N' + info.n : '') + ' ' + f.nombre.replace(/[\\/:*?"<>|]/g, '') + '.pdf', { type: 'application/pdf' });
   }).catch(function(){ return null; });
+}
+/* PDF tamaño carta hecho a mano (sin librerías): cada página es una
+   tajada del lienzo en JPEG. WhatsApp lo manda como documento, no como
+   foto comprimida, y así el reporte conserva su valor. */
+function canvasAPdf(cv){
+  var PW = 612, PH = 792, MG = 24, escala = (PW - 2 * MG) / cv.width, altoPag = Math.floor((PH - 2 * MG) / escala);
+  var paginas = [], y = 0;
+  while(y < cv.height){
+    var h = Math.min(altoPag, cv.height - y);
+    /* Cortar solo entre filas (los cortes los anota el dibujo). */
+    if(y + h < cv.height && cv._cortes){
+      var mejor = 0; cv._cortes.forEach(function(c){ if(c > y + 200 && c <= y + h && c > mejor) mejor = c; });
+      if(mejor) h = mejor - y;
+    }
+    var t = document.createElement('canvas');
+    t.width = cv.width; t.height = h; var c = t.getContext('2d');
+    c.fillStyle = '#fff'; c.fillRect(0, 0, t.width, h); c.drawImage(cv, 0, y, cv.width, h, 0, 0, cv.width, h);
+    var b64 = t.toDataURL('image/jpeg', 0.9).split(',')[1], bin = atob(b64), u = new Uint8Array(bin.length);
+    for(var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+    paginas.push({ jpg: u, w: cv.width, h: h });
+    y += h;
+  }
+  var partes = [], offs = [], largo = 0, enc = new TextEncoder();
+  function poner(x){ var u = typeof x === 'string' ? enc.encode(x) : x; partes.push(u); largo += u.length; }
+  function obj(n, cuerpo, flujo){ offs[n] = largo; poner(n + ' 0 obj\n' + cuerpo); if(flujo){ poner('\nstream\n'); poner(flujo); poner('\nendstream'); } poner('\nendobj\n'); }
+  poner('%PDF-1.4\n%âã\n');
+  var n = paginas.length, kids = [];
+  for(var k = 0; k < n; k++) kids.push((3 + k * 3) + ' 0 R');
+  obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
+  obj(2, '<< /Type /Pages /Kids [' + kids.join(' ') + '] /Count ' + n + ' >>');
+  paginas.forEach(function(p, k){
+    var po = 3 + k * 3, w = p.w * escala, h = p.h * escala;
+    var cmd = 'q ' + w.toFixed(2) + ' 0 0 ' + h.toFixed(2) + ' ' + MG + ' ' + (PH - MG - h).toFixed(2) + ' cm /Im0 Do Q';
+    obj(po, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + PW + ' ' + PH + '] /Resources << /XObject << /Im0 ' + (po + 1) + ' 0 R >> >> /Contents ' + (po + 2) + ' 0 R >>');
+    obj(po + 1, '<< /Type /XObject /Subtype /Image /Width ' + p.w + ' /Height ' + p.h + ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' + p.jpg.length + ' >>', p.jpg);
+    obj(po + 2, '<< /Length ' + cmd.length + ' >>', cmd);
+  });
+  var total = 3 + n * 3, xref = largo, tx = 'xref\n0 ' + total + '\n0000000000 65535 f \n';
+  for(var j = 1; j < total; j++) tx += String(offs[j]).padStart(10, '0') + ' 00000 n \n';
+  poner(tx + 'trailer\n<< /Size ' + total + ' /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF');
+  return new Blob(partes, { type: 'application/pdf' });
 }
 function archivosWa(info){
   var fotos = Promise.all(info.fotos.map(function(x, i){
@@ -1598,7 +1641,10 @@ function compartirWa(info, manual){
   var texto = textoWa(info);
   return archivosWa(info).then(function(arch){
     if(!navigator.share){ if(manual){ abrirWhatsAppTexto(texto); return 'ok'; } throw new Error('sin-share'); }
-    var datos = arch.length && (!navigator.canShare || navigator.canShare({ files: arch })) ? { files: arch, text: texto } : { text: texto };
+    /* PDF del formato + fotos, cada uno su adjunto. Si el teléfono no
+       deja mandarlos juntos, al menos va el PDF con el texto. */
+    var puede = function(l){ return l.length && (!navigator.canShare || navigator.canShare({ files: l })); };
+    var datos = puede(arch) ? { files: arch, text: texto } : puede(arch.slice(0, 1)) ? { files: arch.slice(0, 1), text: texto } : { text: texto };
     return navigator.share(datos).then(function(){ return 'ok'; });
   }).catch(function(err){
     if(err && err.name === 'AbortError') return 'ok';
