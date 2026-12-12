@@ -168,6 +168,9 @@ header .logo{width:60px;height:60px;margin:-6px 0 -6px -2px;filter:drop-shadow(0
 .campo textarea{min-height:92px;resize:vertical}
 .campo input:focus,.campo textarea:focus{outline:2px solid var(--verde2);outline-offset:-1px}
 .campo.falta input,.campo.falta textarea,.campo.falta .ops{outline:2px solid var(--alerta);outline-offset:1px;border-radius:9px}
+.campo.obl.sinllenar input,.campo.obl.sinllenar textarea{border:2px solid var(--alerta)}
+.campo.obl.sinllenar .ops{outline:2px solid var(--alerta);outline-offset:3px;border-radius:9px}
+.campo.obl.sinllenar .pad{border:2px solid var(--alerta)}
 .campo .ayuda,.caja>.ayuda{font-size:13px;color:var(--gris);margin-top:4px}
 .fijo{padding:11px 12px;border-radius:9px;background:var(--suave);color:var(--tinta);min-height:46px}
 .ops{display:flex;flex-wrap:wrap;gap:8px}
@@ -1038,15 +1041,29 @@ function iniBorrador(f){
   }
   return b;
 }
+/* Obligatorio vacío = recuadro rojo; al llenarlo vuelve a lo normal. */
+function marcarObligatorios(){
+  document.querySelectorAll('.campo.obl').forEach(function(c){
+    var e = c.querySelector('input,textarea'), o = c.querySelector('.ops'), pd = c.querySelector('.pad'), vacio = false;
+    if(pd) vacio = !pd.classList.contains('firmado');
+    else if(o) vacio = !o.querySelector('[aria-checked="true"]');
+    else if(e) vacio = !String(e.value || '').trim();
+    c.classList.toggle('sinllenar', vacio);
+  });
+}
+var _marcaT = null;
+function marcarLuego(){ clearTimeout(_marcaT); _marcaT = setTimeout(marcarObligatorios, 30); }
+['input', 'change', 'click', 'pointerup'].forEach(function(t){ document.addEventListener(t, marcarLuego, true); });
+new MutationObserver(marcarLuego).observe(document.documentElement, { childList: true, subtree: true });
 function htmlCampo(f, c, v, pref, enLinea){
   var id = pref + c.k, req = c.req ? ' <span class="req">*</span>' : '', h = '';
   var oculto = c.si && !enLinea && (B.cab[c.si.k] || '') !== c.si.v;
   if(c.t === 'firma'){
     if(enLinea) return '';
-    return '<div class="campo" id="c-' + id + '"><div class="et">' + esc(c.et) + req + '</div><div class="pad" id="pad-' + c.k + '"><canvas></canvas><div class="guia"></div><div class="ph">Firme aquí con el dedo</div></div>' +
+    return '<div class="campo' + (c.req ? ' obl' : '') + '" id="c-' + id + '"><div class="et">' + esc(c.et) + req + '</div><div class="pad" id="pad-' + c.k + '"><canvas></canvas><div class="guia"></div><div class="ph">Firme aquí con el dedo</div></div>' +
       '<div class="firma-pie"><span class="firma-gps"></span><button type="button" class="mini" data-limpiar="' + c.k + '" style="text-decoration:underline">Borrar firma</button></div></div>';
   }
-  h += '<div class="campo" id="c-' + id + '"' + (oculto ? ' hidden' : '') + '>';
+  h += '<div class="campo' + (c.req ? ' obl' : '') + '" id="c-' + id + '"' + (oculto ? ' hidden' : '') + '>';
   if(c.t === 'fijo') return h + '<div class="et">' + esc(c.et) + '</div><div class="fijo">' + esc(c.valor) + '</div></div>';
   if(c.t === 'periodo') return h + '<div class="et">' + esc(c.et) + '</div><div class="fijo" id="v-periodo">' + esc(periodoDe(B.cab.fecha) || '—') + '</div></div>';
   if(c.t === 'consec') return h + '<div class="et">' + esc(c.et) + '</div><div class="fijo" style="color:var(--gris)">Se asigna al guardar</div></div>';
@@ -1216,7 +1233,7 @@ function abrirLinea(f, i){
   var l = i >= 0 ? B.lin[i] : {}, h = '<h3>' + (i >= 0 ? 'Editar ' : 'Agregar ') + esc(f.linNombre) + '</h3>';
   f.lin.forEach(function(c){ h += htmlCampo(f, c, l[c.k] || '', 'l-', true); });
   var conFirma = f.lin.some(function(c){ return c.t === 'firma'; });
-  if(conFirma) h += '<div class="campo" id="c-l-firma"><div class="et">Firma <span class="req">*</span></div><div class="pad" id="pad"><canvas></canvas><div class="guia"></div><div class="ph">Firme aquí con el dedo</div></div>' +
+  if(conFirma) h += '<div class="campo obl" id="c-l-firma"><div class="et">Firma <span class="req">*</span></div><div class="pad" id="pad"><canvas></canvas><div class="guia"></div><div class="ph">Firme aquí con el dedo</div></div>' +
     '<div class="firma-pie"><span class="firma-gps"></span><button type="button" class="mini" id="limpiar" style="text-decoration:underline">Borrar firma</button></div></div>';
   h += '<div class="errores" id="err-lin" role="alert"></div><div style="display:flex;gap:10px"><button class="btn" id="cancLin" style="flex:1">Cancelar</button><button class="btn prim" id="okLin" style="flex:2">' + (i >= 0 ? 'Guardar cambios' : 'Agregar') + '</button></div>';
   $('hoja').innerHTML = h;
@@ -1664,10 +1681,9 @@ function enviarEjemplo(f){
 }
 function retroWa(info){
   compartirWa(info, false).catch(function(){
-    $('hoja').innerHTML = '<h3>Registro guardado</h3><p style="margin:0 0 14px;color:var(--gris)">Toque el botón para enviar la retroalimentación' + (info.fotos.length ? ' con ' + info.fotos.length + ' foto(s)' : '') + '.</p>' +
-      '<div style="display:flex;gap:10px"><button class="btn" id="waNo" style="flex:1">Omitir</button><button class="btn prim" id="waSi" style="flex:2">' + ICO_WA.replace('width="22" height="22"', 'width="20" height="20" style="vertical-align:-5px;margin-right:6px"') + 'Enviar a WhatsApp</button></div>';
+    $('hoja').innerHTML = '<h3>Registro guardado</h3><p style="margin:0 0 14px;color:var(--gris)">Toque el botón para enviar el reporte' + (info.fotos.length ? ' con ' + info.fotos.length + ' foto(s)' : '') + '.</p>' +
+      '<div style="display:flex"><button class="btn prim" id="waSi" style="flex:1">' + ICO_WA.replace('width="22" height="22"', 'width="20" height="20" style="vertical-align:-5px;margin-right:6px"') + 'Enviar a WhatsApp</button></div>';
     abrirHoja();
-    $('waNo').addEventListener('click', cerrarHoja);
     $('waSi').addEventListener('click', function(){ compartirWa(info, true).finally(cerrarHoja); });
   });
 }
