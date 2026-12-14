@@ -13416,6 +13416,9 @@ const PESTANAS_CONTROLABLES = [
   // Tampoco es pestaña: el asistente de este usuario conversa con Claude.
   // Sin marcar (por defecto), conversa con Gemini y tiene tope diario.
   { id:'voz-premium',     label:'⭐ Asistente · Premium', porDefecto:false },
+  // Tampoco es pestaña: el asistente puede leer, evaluar y enviar desde el
+  // correo Zoho de la empresa. Los admins siempre; el servidor lo vuelve a validar.
+  { id:'voz-correo',      label:'✉ Asistente · Correo Zoho', porDefecto:false },
   // "precios" tampoco es una pestaña: deja ver los valores en pesos (botón $
   // de Ingreso por Cliente). Por defecto NADIE lo tiene salvo los admins:
   // hay que marcarlo a propósito.
@@ -37759,7 +37762,7 @@ function vozClaudeGastado(){
 }
 async function vozProxy(body){
   let conClaude = false;
-  if (body && (body.mode === 'plan' || body.mode === 'answer')) {
+  if (body && (body.mode === 'plan' || body.mode === 'answer' || body.mode === 'correo')) {
     conClaude = vozClaudeDisponible();
     body = Object.assign({ premium: conClaude }, body);
   }
@@ -37771,7 +37774,7 @@ async function vozProxy(body){
   const data = await res.json();
   if (data.error) throw new Error(data.error);
   /* La respuesta cierra la primera pregunta: desde aquí, Gemini. */
-  if (conClaude && body.mode === 'answer') vozClaudeGastado();
+  if (conClaude && (body.mode === 'answer' || body.mode === 'correo')) vozClaudeGastado();
   return data;
 }
 /* La pestaña Precio del combustible (fuera de este bloque) también lo usa. */
@@ -42093,10 +42096,110 @@ async function vozBienvenida(){
 }
 
 /* ── Ciclo principal: pregunta → plan → ejecución → respuesta ── */
+/* ── CORREO ZOHO ──
+   Si la pregunta es del correo, el asistente busca en el buzón, cruza lo
+   que encuentra con los datos del sistema y, si se lo piden, deja un
+   borrador que solo se envía cuando la persona toca "Enviar". */
+function vozEsDeCorreo(q){
+  const t = vozNorm(q);
+  return /\b(correo|correos|e-?mail|mails?|bandeja|zoho|buzon)\b/.test(t);
+}
+function vozCorreoPermitido(){
+  const u = _usuarioActual;
+  if (!u) return false;
+  if (u.admin || esAdminDash(u.usuario)) return true;
+  return (_permisosConfig[u.usuario] || []).includes('voz-correo');
+}
+async function vozCorreoConsultar(pregunta){
+  vozInfVista(false);
+  vozPanel.innerHTML = '';
+  vozLimpiarAcciones();
+  vozQuitarFocos();
+  vozBurbuja('user', pregunta);
+  if (!vozCorreoPermitido()){
+    vozBurbuja('assistant', 'No tiene permiso para consultar el correo.');
+    return;
+  }
+  _vozOcupado = true;
+  vozInput.disabled = true; vozSend.disabled = true; vozMicBtn.disabled = true;
+  try {
+    /* Los datos del sistema van para poder evaluar lo que dicen los correos. */
+    vozSetEstado('thinking','Revisando el sistema…');
+    let contexto = '';
+    try {
+      const plan = await vozPedirPlan(pregunta);
+      await vozAsegurarDatos(plan.fuentes);
+      contexto = vozConstruirContexto(plan.fuentes, plan.desde, plan.hasta,
+        vozEtiquetaRango(plan.desde, plan.hasta, plan.etiqueta), pregunta, plan.extras);
+    } catch(e){ contexto = ''; }
+    vozSetEstado('thinking','Leyendo el correo…');
+    vozAccion('✉', 'Consultando el correo Zoho', true);
+    const idioma = vozIdiomaActual();
+    const r = await vozProxy({ mode:'correo', token: _authToken || '', question: pregunta,
+                               hoy: vozHoy(), contexto: contexto, idioma: idioma.lang });
+    const dicho = r.answer || 'No encontré nada en el correo.';
+    vozBurbuja('assistant', dicho);
+    if (r.borrador) vozCorreoBorrador(r.borrador, r.desde);
+    await vozHablarYa(dicho);
+    vozSetEstado('', r.borrador ? 'Revise el borrador antes de enviarlo' : 'Pregúntame por cualquier fecha o pestaña');
+  } catch(err){
+    vozBurbuja('assistant', 'No pude consultar el correo: ' + err.message);
+    vozSetEstado('','Pregúntame por cualquier fecha o pestaña');
+  } finally {
+    _vozOcupado = false;
+    vozInput.disabled = false; vozSend.disabled = false; vozMicBtn.disabled = false;
+  }
+}
+function vozCorreoBorrador(b, desde){
+  const box = document.createElement('div');
+  box.className = 'voz-bubble voz-assistant voz-correo-borrador';
+  box.style.cssText = 'display:flex;flex-direction:column;gap:6px';
+  const campo = function(etq, valor, alto){
+    const l = document.createElement('label');
+    l.style.cssText = 'display:flex;flex-direction:column;gap:2px;font-size:12px;opacity:.85';
+    l.textContent = etq;
+    const i = document.createElement(alto ? 'textarea' : 'input');
+    i.value = valor || '';
+    i.style.cssText = 'font:inherit;font-size:14px;padding:6px 8px;border:1px solid rgba(0,0,0,.2);border-radius:8px;width:100%;box-sizing:border-box' + (alto ? ';min-height:140px;resize:vertical' : '');
+    l.appendChild(i); box.appendChild(l);
+    return i;
+  };
+  const tag = document.createElement('span');
+  tag.className = 'voz-tag';
+  tag.textContent = 'Borrador' + (b.responderA ? ' de respuesta' : '') + (desde ? ' · desde ' + desde : '');
+  box.appendChild(tag);
+  const iPara = campo('Para', b.para), iCc = campo('CC', b.cc), iAs = campo('Asunto', b.asunto), iCu = campo('Mensaje', b.cuerpo, true);
+  const fila = document.createElement('div');
+  fila.style.cssText = 'display:flex;gap:8px;justify-content:flex-end';
+  const bNo = document.createElement('button'), bSi = document.createElement('button');
+  bNo.type = bSi.type = 'button';
+  bNo.textContent = 'Descartar'; bSi.textContent = 'Enviar';
+  bNo.style.cssText = 'padding:8px 14px;border-radius:8px;border:1px solid rgba(0,0,0,.2);background:transparent;font:inherit;cursor:pointer';
+  bSi.style.cssText = 'padding:8px 16px;border-radius:8px;border:0;background:#2e7d32;color:#fff;font:inherit;font-weight:600;cursor:pointer';
+  fila.appendChild(bNo); fila.appendChild(bSi); box.appendChild(fila);
+  bNo.onclick = function(){ box.remove(); vozSetEstado('','Borrador descartado'); };
+  bSi.onclick = async function(){
+    bSi.disabled = bNo.disabled = true; bSi.textContent = 'Enviando…';
+    try {
+      const r = await vozProxy({ mode:'correo_enviar', token: _authToken || '',
+        borrador: { para: iPara.value, cc: iCc.value, asunto: iAs.value, cuerpo: iCu.value,
+                    responderA: b.responderA || '' } });
+      box.remove();
+      vozBurbuja('assistant', 'Correo enviado a ' + r.para + '.');
+      vozSetEstado('','Correo enviado');
+    } catch(e){
+      bSi.disabled = bNo.disabled = false; bSi.textContent = 'Enviar';
+      vozBurbuja('assistant', 'No se envió: ' + e.message);
+    }
+  };
+  vozPanel.appendChild(box);
+}
+
 async function vozConsultar(pregunta, opts){
   opts = opts || {};
   pregunta = (pregunta||'').trim();
   if (!pregunta) return;
+  if (!opts.plan && !opts.silenciosa && vozEsDeCorreo(pregunta)) return vozCorreoConsultar(pregunta);
   const asesor = vozUsuarioAsesor();
   _vozOcupado = true;
   if (opts.silenciosa) vozOverlay.classList.add('voz-intervencion');
