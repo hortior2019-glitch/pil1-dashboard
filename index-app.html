@@ -40344,7 +40344,8 @@ async function vozLeerInformeListo(a){
 
 /* La IA escribe máximo 2 informes al día por usuario. El tercero solo si la
    persona lo pide; presentar los que ya están hechos no gasta nada. */
-const VOZ_PREP_DIA = 2;
+const VOZ_PREP_DIA = 1;
+function vozPrepSemClave(a){ return 'hortiVozPrepSem|' + vozClaveUsuario(a) + '|' + vozSemana(vozHoy()); }
 function vozPrepClave(a){ return 'hortiVozPrepDia|' + vozClaveUsuario(a) + '|' + vozHoy(); }
 function vozPrepHoy(a){ try { return parseInt(localStorage.getItem(vozPrepClave(a)), 10) || 0; } catch(e){ return 0; } }
 function vozPrepContar(a){ try { localStorage.setItem(vozPrepClave(a), String(vozPrepHoy(a) + 1)); } catch(e){} }
@@ -40354,6 +40355,10 @@ async function vozPrepararInforme(asesor, opts){
   if (!VOZ_FUENTES.ingreso.obtener().length) return false;
   if (!opts.forzar){
     if (vozPrepHoy(asesor) >= VOZ_PREP_DIA) return false;
+    /* Uno por semana. Si la IA no tiene cupo, este intento falla sin
+       contarse y se reintenta en el siguiente ciclo (cada 2 horas), así
+       el informe se arma cuando los créditos lo permiten en la semana. */
+    try { if (localStorage.getItem(vozPrepSemClave(asesor))) return false; } catch(e){}
     /* Si el último sigue sin escucharse, no se escribe otro encima. */
     try {
       const guardado = JSON.parse(localStorage.getItem(vozInformeClave(asesor)) || 'null');
@@ -40383,6 +40388,7 @@ async function vozPrepararInforme(asesor, opts){
       })
     });
     vozPrepContar(asesor);
+    try { localStorage.setItem(vozPrepSemClave(asesor), vozHoy()); } catch(e){}
     return true;
   } catch(e){
     /* Sin informe nuevo: la próxima entrada lo arma en vivo, como antes. */
@@ -40985,7 +40991,14 @@ function vozInfIcono(id, x, y, t){
            : '<svg class="vinf-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + cuerpo + '</svg>';
 }
 /* Cuáles ya vio esta persona, en cualquier equipo: se chulean en el proxy. */
-function vozInfVistoClave(r){ return r.inf ? 'infv-a-' + r.inf.id : 'infv-' + r.id + '-' + vozHoy(); }
+/* Visto vale por la semana: hasta la próxima no se vuelve a mostrar. */
+function vozInfVistoClave(r){ return r.inf ? 'infv-a-' + r.inf.id : 'infv-' + r.id + '-' + vozSemana(vozHoy()); }
+/* El lunes de la próxima semana, en palabras. */
+function vozProximoLunes(){
+  const d = new Date(vozHoy() + 'T12:00:00');
+  d.setDate(d.getDate() + ((8 - d.getDay()) % 7 || 7));
+  return d.toLocaleDateString('es-CO', { weekday:'long', day:'numeric', month:'long' });
+}
 function vozInfEsVisto(r){ return !!(_vozDichos && _vozDichos[vozInfVistoClave(r)]); }
 function vozInfMarcar(r){
   const a = vozUsuarioAsesor();
@@ -41018,6 +41031,10 @@ function vozInfPintarLista(){
   const novCaja = _vozNovLogin ? '<div class="vinf-nov"><b>' + (_vozNovLogin.lineas.length ? 'Novedades' : 'Sin novedades nuevas') + '</b>' +
     (_vozNovLogin.lineas.length ? '<ul>' + _vozNovLogin.lineas.map(function(l){ return '<li>' + vozEsc(l) + '</li>'; }).join('') + '</ul>' : '') + '</div>' : '';
   caja.innerHTML = resumen + novCaja + aviso + nuevo + _vozInfLista.map(function(r, i){
+    /* Ya visto esta semana: no se vuelve a abrir; queda esperando el próximo. */
+    if (vozInfEsVisto(r))
+      return '<div class="vinf-fila vinf-espera" aria-disabled="true" style="opacity:.62;cursor:default">' + vozInfIcono(r.id) +
+        '<span class="vinf-fila-c"><span class="vinf-fila-t">' + vozEsc(r.titulo) + '</span><span class="vinf-fila-s">Visto · esperando el próximo informe (' + vozEsc(vozProximoLunes()) + ')</span></span></div>';
     const alertas = r.alertas !== undefined ? r.alertas : r.tramos.filter(function(x){ return x.tono === 'alerta' && x.k; }).length;
     return '<button class="vinf-fila' + (i ? '' : ' vinf-primera') + '" data-i="' + i + '">' + vozInfIcono(r.id) +
       '<span class="vinf-fila-c"><span class="vinf-fila-t">' + vozEsc(r.titulo) + '</span><span class="vinf-fila-s">' + vozEsc(r.tramos[0].dice) + '</span></span>' +
@@ -41711,6 +41728,7 @@ document.getElementById('voz-tab-informes').addEventListener('click', function()
 });
 document.getElementById('voz-informes').addEventListener('click', function(ev){
   const fila = ev.target.closest('.vinf-fila');
+  if (fila && fila.classList.contains('vinf-espera')) return;   // ya visto: espera el próximo
   if (fila){ vozInfPintarInforme(_vozInfLista[+fila.dataset.i]); return; }
   if (ev.target.closest('.vinf-volver')){ vozInfParar(); vozInfPintarLista(); return; }
   const pide = ev.target.closest('.vinf-nuevo');
@@ -41786,7 +41804,17 @@ function vozSupUsuario(){
 }
 function vozSupId(u){ return vozNorm(String(u.usuario)); }
 function vozSupVistos(u){ try { return JSON.parse(localStorage.getItem('hortiVozSupDia|' + vozSupId(u) + '|' + vozHoy())) || []; } catch(e){ return []; } }
+/* Para bajar la intensidad: el informe que se abre solo sale una vez cada
+   3 días. El día que sale puede salir en más de una pestaña (hasta el tope). */
+const VOZ_CADA_DIAS = 7;   // una vez por semana
+function vozCadaTresDias(clave){
+  let ult = '';
+  try { ult = localStorage.getItem(clave) || ''; } catch(e){}
+  return !ult || ult === vozHoy() || vozDiasEntre(ult, vozHoy()) >= VOZ_CADA_DIAS;
+}
+function vozCadaTresDiasMarcar(clave){ try { localStorage.setItem(clave, vozHoy()); } catch(e){} }
 function vozSupVer(u, panel){
+  vozCadaTresDiasMarcar('hortiVozSupUlt|' + vozSupId(u));
   const v = vozSupVistos(u); if (v.indexOf(panel) === -1) v.push(panel);
   try { localStorage.setItem('hortiVozSupDia|' + vozSupId(u) + '|' + vozHoy(), JSON.stringify(v)); } catch(e){}
 }
@@ -41885,6 +41913,246 @@ function vozSupPedirRecibido(rep){
     });
   });
 }
+/* ── RETROALIMENTACIÓN DESPUÉS DEL INFORME ──
+   Al usuario se le pide: qué está pasando y qué va a hacer, con fecha.
+   Al admin solo se le sugiere. Con la respuesta, el servidor redacta el
+   acta (lo conversado, hallazgos, plan de acción, estado frente a la vez
+   anterior) y la envía sola a gerencia y al jefe del área. */
+function vozRetroEsAdmin(){
+  const u = (typeof _usuarioActual !== 'undefined') ? _usuarioActual : null;
+  return !!(u && (u.admin || esAdminDash(u.usuario) || vozUsuarioAsesor()));
+}
+/* Clave estable del hallazgo: sin la fecha, semana o mes que lleva al final. */
+function vozRetroClaveK(k){
+  return String(k || '').replace(/-\d{4}-(W\d{2}|\d{2})(-\d{2})?(-s\d)?(-.*)?$/, '');
+}
+function vozRetroItems(rep){
+  const vistos = {};
+  return (rep.tramos || []).filter(function(x){ return x.k; }).map(function(x){
+    return { k: vozRetroClaveK(x.k), t: String(x.tit || '').slice(0, 70), d: String(x.dice || x.t || '').slice(0, 300) };
+  }).filter(function(x){ if (vistos[x.k]) return false; vistos[x.k] = 1; return true; });
+}
+function vozRetroEtq(rep){
+  return (VOZ_SUP_PANEL[rep.panel] || {}).etq || (rep.panel === 'cartera' ? 'Cartera' : rep.panel);
+}
+function vozRetroEstadoTexto(e){
+  if (!e) return '';
+  const f = new Date(e.fecha + 'T12:00:00').toLocaleDateString('es-CO', { day:'numeric', month:'long' });
+  const pl = function(n, a, b){ return n + ' ' + (n === 1 ? a : b); };
+  return 'Seguimiento del ' + f + ': ' + pl(e.resueltas.length, 'observación resuelta', 'observaciones resueltas') +
+    ', ' + pl(e.siguen.length, 'sigue', 'siguen') + (e.siguen.length ? ' (' + e.siguen.slice(0, 2).join('; ') + ')' : '') +
+    (e.nuevas.length ? ' y ' + pl(e.nuevas.length, 'nueva', 'nuevas') : '') + '.';
+}
+function vozRetroGuardarRep(rep){
+  const u = vozSupUsuario();
+  if (u && rep.panel) try { localStorage.setItem(vozSupRepClave(u, rep.panel), JSON.stringify(rep)); } catch(e){}
+}
+/* Pendiente de enviar (usuarios): sobrevive a recargar la página. */
+function vozRetroPendClave(){
+  const u = (typeof _usuarioActual !== 'undefined' && _usuarioActual) ? vozNorm(String(_usuarioActual.usuario || '')) : '';
+  return u ? 'hortiVozRetroPend|' + u : '';
+}
+function vozRetroPendiente(){ try { return JSON.parse(localStorage.getItem(vozRetroPendClave()) || 'null'); } catch(e){ return null; } }
+function vozRetroPendPoner(p){ const k = vozRetroPendClave(); if (!k) return; try { p ? localStorage.setItem(k, JSON.stringify(p)) : localStorage.removeItem(k); } catch(e){} }
+
+/* Firma digital: se dibuja con el dedo o el mouse. Al exportar se le
+   estampa el nombre, el usuario, la fecha y la hora; va adjunta al acta. */
+function vozRetroFirmaPad(caja, obligatorio){
+  const et = document.createElement('div');
+  et.style.cssText = 'font-size:13px;display:flex;justify-content:space-between;align-items:center';
+  et.innerHTML = '<span>Firma' + (obligatorio ? ' (obligatoria)' : '') + '</span>';
+  const bB = document.createElement('button'); bB.type = 'button'; bB.textContent = 'Borrar';
+  bB.style.cssText = 'border:none;background:none;color:inherit;text-decoration:underline;font:inherit;font-size:13px;cursor:pointer';
+  et.appendChild(bB); caja.appendChild(et);
+  const cv = document.createElement('canvas');
+  cv.width = 600; cv.height = 180;
+  cv.style.cssText = 'width:100%;height:120px;border:1px dashed rgba(0,0,0,.35);border-radius:9px;background:#fff;touch-action:none;cursor:crosshair';
+  caja.appendChild(cv);
+  const cx = cv.getContext('2d');
+  cx.lineWidth = 3; cx.lineCap = 'round'; cx.lineJoin = 'round'; cx.strokeStyle = '#0d2b4e';
+  let trazos = 0, abajo = false;
+  const pos = function(ev){ const r = cv.getBoundingClientRect(); return [(ev.clientX - r.left) * cv.width / r.width, (ev.clientY - r.top) * cv.height / r.height]; };
+  cv.addEventListener('pointerdown', function(ev){ abajo = true; cv.setPointerCapture(ev.pointerId); const p = pos(ev); cx.beginPath(); cx.moveTo(p[0], p[1]); ev.preventDefault(); });
+  cv.addEventListener('pointermove', function(ev){ if (!abajo) return; const p = pos(ev); cx.lineTo(p[0], p[1]); cx.stroke(); trazos++; cv.style.borderColor = 'rgba(0,0,0,.35)'; });
+  const soltar = function(){ abajo = false; };
+  cv.addEventListener('pointerup', soltar); cv.addEventListener('pointercancel', soltar);
+  bB.onclick = function(){ cx.clearRect(0, 0, cv.width, cv.height); trazos = 0; };
+  return {
+    tiene: function(){ return trazos > 5; },
+    marcar: function(){ cv.style.borderColor = '#c0392b'; cv.scrollIntoView({ block:'center', behavior:'smooth' }); },
+    png: function(){
+      const u = (typeof _usuarioActual !== 'undefined' && _usuarioActual) || {};
+      const out = document.createElement('canvas'); out.width = 600; out.height = 230;
+      const o = out.getContext('2d');
+      o.fillStyle = '#fff'; o.fillRect(0, 0, 600, 230);
+      o.drawImage(cv, 0, 0);
+      o.strokeStyle = '#9aa5a0'; o.lineWidth = 1; o.beginPath(); o.moveTo(20, 178); o.lineTo(580, 178); o.stroke();
+      o.fillStyle = '#1d2a24'; o.font = 'bold 16px sans-serif';
+      o.fillText(String(u.nombre || u.usuario || '').slice(0, 50), 20, 200);
+      o.font = '13px sans-serif'; o.fillStyle = '#55625c';
+      o.fillText('Usuario ' + String(u.usuario || '') + ' · ' + new Date().toLocaleString('es-CO') + ' · Firmado en Horti', 20, 220);
+      return out.toDataURL('image/png').split(',')[1];
+    }
+  };
+}
+
+/* El formulario: seguimiento anterior, la pregunta, texto o voz, y Enviar.
+   obligatorio = sin "Ahora no" (usuarios). */
+function vozRetroFormulario(caja, p, estado, obligatorio, fin){
+  const btn = function(txt, primario){
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = txt;
+    b.style.cssText = primario ? 'height:42px;padding:0 18px;border:none;border-radius:9px;background:var(--navy);color:#fff;font:inherit;font-weight:700;cursor:pointer'
+                               : 'height:42px;padding:0 14px;border:1px solid rgba(0,0,0,.2);border-radius:9px;background:transparent;color:inherit;font:inherit;cursor:pointer';
+    return b;
+  };
+  const nota = function(t){ const d = document.createElement('div'); d.style.cssText = 'font-size:14px;line-height:1.45'; d.textContent = t; return d; };
+  caja.innerHTML = '';
+  const seg = vozRetroEstadoTexto(estado);
+  if (seg) caja.appendChild(nota(seg));
+  if (estado && estado.plan && estado.plan.length)
+    caja.appendChild(nota('Plan acordado: ' + estado.plan.map(function(x){ return x.accion + (x.fecha ? ' (' + x.fecha + ')' : ''); }).join('; ') + '. ¿Se cumplió?'));
+  if (obligatorio) caja.appendChild(nota('Observaciones: ' + p.items.map(function(x){ return x.t; }).join(' · ')));
+  const pide = '¿Qué está pasando con esto y qué va a hacer? Diga una acción, quién y para cuándo.';
+  caja.appendChild(nota(pide));
+  const ta = document.createElement('textarea');
+  ta.rows = 4; ta.placeholder = 'Escriba o toque Hablar…';
+  ta.style.cssText = 'width:100%;box-sizing:border-box;font:inherit;font-size:16px;padding:9px 10px;border:1px solid rgba(0,0,0,.25);border-radius:9px;resize:vertical;color:#1d2a24;background:#fff';
+  caja.appendChild(ta);
+  const firma = vozRetroFirmaPad(caja, obligatorio);
+  const fila = document.createElement('div');
+  fila.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end';
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let rec = null;
+  if (SR){
+    const bMic = btn('🎙 Hablar');
+    bMic.onclick = function(){
+      if (rec){ rec.stop(); return; }
+      rec = new SR(); rec.lang = 'es-CO'; rec.interimResults = false; rec.continuous = true;
+      rec.onresult = function(ev){ for (let i = ev.resultIndex; i < ev.results.length; i++) if (ev.results[i].isFinal) ta.value = (ta.value ? ta.value.trim() + ' ' : '') + ev.results[i][0].transcript; };
+      rec.onend = function(){ rec = null; bMic.textContent = '🎙 Hablar'; };
+      try { vozCallar(); rec.start(); bMic.textContent = '■ Detener'; } catch(e){ rec = null; }
+    };
+    fila.appendChild(bMic);
+  }
+  const bNo = obligatorio ? null : btn('Ahora no'), bSi = btn('Enviar', true);
+  if (bNo) fila.appendChild(bNo);
+  fila.appendChild(bSi);
+  caja.appendChild(fila);
+  const estadoTxt = nota(''); caja.appendChild(estadoTxt);
+  ta.focus();
+  vozHablarYa((seg ? seg + ' ' : '') + pide);
+  let fallos = 0;
+  if (bNo) bNo.onclick = function(){ if (rec) rec.stop(); fin(false); };
+  bSi.onclick = async function(){
+    if (rec) rec.stop();
+    const retro = ta.value.trim();
+    if (retro.length < 8){ ta.focus(); ta.style.borderColor = '#c0392b'; estadoTxt.textContent = 'Escriba al menos una frase.'; return; }
+    if (!firma.tiene()){ firma.marcar(); estadoTxt.textContent = 'Falta su firma.'; return; }
+    bSi.disabled = true; if (bNo) bNo.disabled = true; bSi.textContent = 'Redactando el acta…'; estadoTxt.textContent = '';
+    try {
+      const r = await vozProxy({ mode:'retro', token:_authToken || '', panel:p.panel, etq:p.etq, items:p.items, retro:retro, firma: firma.png() });
+      caja.innerHTML = '';
+      const msg = (r.enviado ? 'Listo. El acta con el plan de acción se envió a gerencia y al jefe del área.' : 'Quedó guardado el plan, pero el correo no salió' + (r.errorCorreo ? ': ' + r.errorCorreo : '') + '.') +
+        (r.status ? ' ' + r.status : '') + ' En una semana reviso si cambió.';
+      caja.appendChild(nota(msg));
+      if (r.plan && r.plan.length) caja.appendChild(nota('Plan: ' + r.plan.map(function(x){ return x.accion + ' — ' + x.responsable + (x.fecha ? ', ' + x.fecha : ''); }).join(' · ')));
+      if (window.hortiGestos) window.hortiGestos.tono('bien');
+      await vozHablarYa(msg);
+      await vozEsperar(1500);
+      fin(true);
+    } catch(e){
+      fallos++;
+      bSi.disabled = false; if (bNo) bNo.disabled = false; bSi.textContent = 'Enviar';
+      estadoTxt.textContent = 'No se pudo enviar: ' + e.message + '. Intente de nuevo.';
+      /* Si el servidor no responde, no se deja a nadie encerrado: a la
+         tercera falla puede seguir y se le vuelve a pedir en la próxima entrada. */
+      if (obligatorio && fallos >= 3 && !caja.querySelector('.vretro-luego')){
+        const bL = btn('Seguir y enviarla después'); bL.className = 'vretro-luego';
+        bL.onclick = function(){ fin(false, true); };
+        fila.appendChild(bL);
+      }
+    }
+  };
+}
+
+/* Usuarios: pantalla que bloquea el sistema hasta enviar la retroalimentación. */
+let _vozRetroBloq = false;
+function vozRetroBloqueo(p, estado){
+  return new Promise(function(listo){
+    if (_vozRetroBloq || document.getElementById('vretro-capa')) return listo();
+    _vozRetroBloq = true;
+    vozRetroPendPoner(p);
+    const capa = document.createElement('div');
+    capa.id = 'vretro-capa';
+    capa.setAttribute('role', 'dialog'); capa.setAttribute('aria-modal', 'true'); capa.setAttribute('aria-label', 'Retroalimentación del informe');
+    capa.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:rgba(15,28,22,.72);display:flex;align-items:center;justify-content:center;padding:14px;overflow:auto';
+    const tar = document.createElement('div');
+    tar.style.cssText = 'width:min(560px,100%);background:#fff;color:#1d2a24;border-radius:14px;padding:18px 16px;display:flex;flex-direction:column;gap:10px;box-shadow:0 18px 50px rgba(0,0,0,.35);max-height:calc(100vh - 28px);overflow:auto';
+    const tit = document.createElement('div');
+    tit.style.cssText = 'font-weight:700;font-size:17px';
+    tit.textContent = 'Su retroalimentación · ' + p.etq;
+    const sub = document.createElement('div');
+    sub.style.cssText = 'font-size:13px;opacity:.75';
+    sub.textContent = 'Para seguir trabajando en el sistema, cuente qué pasa y qué va a hacer.';
+    const caja = document.createElement('div');
+    caja.style.cssText = 'display:flex;flex-direction:column;gap:8px';
+    tar.appendChild(tit); tar.appendChild(sub); tar.appendChild(caja); capa.appendChild(tar);
+    /* Escape y clics no lo cierran. */
+    capa.addEventListener('keydown', function(ev){ if (ev.key === 'Escape'){ ev.preventDefault(); ev.stopPropagation(); } }, true);
+    document.body.appendChild(capa);
+    vozRetroFormulario(caja, p, estado, true, function(ok, luego){
+      if (ok) vozRetroPendPoner(null);
+      capa.remove(); _vozRetroBloq = false;
+      listo();
+    });
+  });
+}
+
+function vozRetroPedir(rep){
+  const admin = vozRetroEsAdmin();
+  return new Promise(function(listo){
+    if (!_authToken) return listo();
+    const items = vozRetroItems(rep);
+    if (!items.length) return listo();
+    const p = { panel: rep.panel, etq: vozRetroEtq(rep), items: items, f: vozHoy() };
+    const marcar = function(){ rep.retro = vozHoy(); vozRetroGuardarRep(rep); };
+    const previo = vozProxy({ mode:'retro_previo', token:_authToken, panel:p.panel, items:items })
+      .then(function(r){ return r && r.estado; }, function(){ return null; });
+    if (!admin){
+      /* Usuario: obligatorio. Se cierra el informe y se bloquea el sistema. */
+      marcar();
+      vozRetroPendPoner(p);
+      return previo.then(function(estado){ return vozRetroBloqueo(p, estado); }).then(listo);
+    }
+    /* Admin: solo se sugiere, sin hablarle encima ni retenerlo. */
+    const ctrl = document.querySelector('.vinf-ctrl');
+    if (!ctrl) return listo();
+    const caja = document.createElement('div');
+    caja.className = 'vinf-retro';
+    caja.style.cssText = 'flex:none;display:flex;flex-direction:column;gap:8px;padding:10px 2px 4px';
+    ctrl.parentNode.insertBefore(caja, ctrl.nextSibling);
+    let terminado = false;
+    const fin = function(ok){ if (terminado) return; terminado = true; clearInterval(vig); clearTimeout(auto); if (ok) marcar(); caja.remove(); listo(); };
+    const vig = setInterval(function(){ if (!vozOverlay.classList.contains('voz-sup')) fin(false); }, 300);
+    let auto = 0;
+    previo.then(function(estado){
+      if (terminado) return;
+      const seg = vozRetroEstadoTexto(estado);
+      const n = document.createElement('div'); n.style.cssText = 'font-size:13.5px;line-height:1.4';
+      n.textContent = (seg ? seg + ' ' : '') + 'Sugerencia: deje su retroalimentación y le preparo el acta con el plan de acción.';
+      caja.appendChild(n);
+      const fila = document.createElement('div'); fila.style.cssText = 'display:flex;gap:8px;justify-content:flex-end';
+      const bNo = document.createElement('button'), bSi = document.createElement('button');
+      bNo.type = bSi.type = 'button'; bNo.textContent = 'Ahora no'; bSi.textContent = 'Dar retroalimentación';
+      bNo.style.cssText = 'height:40px;padding:0 14px;border:1px solid rgba(0,0,0,.2);border-radius:9px;background:transparent;font:inherit;cursor:pointer';
+      bSi.style.cssText = 'height:40px;padding:0 18px;border:none;border-radius:9px;background:var(--navy);color:#fff;font:inherit;font-weight:700;cursor:pointer';
+      fila.appendChild(bNo); fila.appendChild(bSi); caja.appendChild(fila);
+      auto = setTimeout(function(){ fin(false); }, 15000);
+      bNo.onclick = function(){ fin(false); };
+      bSi.onclick = function(){ clearTimeout(auto); vozRetroFormulario(caja, p, estado, false, fin); };
+    });
+  });
+}
 async function vozSupMostrar(rep){
   if (_vozOcupado) return;
   _vozOcupado = true;
@@ -41896,6 +42164,7 @@ async function vozSupMostrar(rep){
     if (vozOverlay.classList.contains('voz-sup') && rep.completo){
       if (rep.recibido) await vozEsperar(1200);
       else await vozSupPedirRecibido(rep);
+      if (vozOverlay.classList.contains('voz-sup') && !rep.retro) await vozRetroPedir(rep);
     }
   } finally {
     _vozOcupado = false;
@@ -41910,6 +42179,7 @@ async function vozSupRevisar(panel){
   if (!cfg || !u || _vozSupCorriendo || _vozOcupado) return;
   const vistos = vozSupVistos(u);
   if (vistos.indexOf(panel) !== -1 || vistos.length >= VOZ_SUP_DIA) return;
+  if (!vozCadaTresDias('hortiVozSupUlt|' + vozSupId(u))) return;   // una vez cada 3 días
   _vozSupCorriendo = true;
   try {
     await vozEsperarCarga();
@@ -41948,6 +42218,8 @@ async function vozCarteraDiaria(){
   if (!clave || _vozCarCorriendo || _vozOcupado) return;
   if (!(vozUsuarioPermitido() || vozEsPremium() || vozUsuarioAsesor())) return;
   try { if (localStorage.getItem(clave)) return; } catch(e){}
+  const claveCada = 'hortiVozCarUlt|' + clave.split('|')[1];
+  if (!vozCadaTresDias(claveCada)) return;   // una vez cada 3 días
   if (typeof window.carteraDatos !== 'function' || !window.carteraDatos()) return;
   _vozCarCorriendo = true;
   try {
@@ -41959,6 +42231,7 @@ async function vozCarteraDiaria(){
     const r = (_vozInfLista || []).find(function(x){ return x.id === 'cartera'; });
     if (!r || !r.tramos.length) return;
     try { localStorage.setItem(clave, '1'); } catch(e){}
+    vozCadaTresDiasMarcar(claveCada);
     vozCarVistosAnotar(r.tramos.map(function(x){ return x.k; }));
     const n = r.tramos.filter(function(x){ return x.k; }).length;
     await vozSupBloqueo({ tit:'Cartera de hoy', minimo:2400, tope:7000,
@@ -41980,11 +42253,16 @@ function vozSupVigilar(){
     const ver = !!rep && !_vozOcupado && !vozOverlay.classList.contains('voz-visible') && !document.getElementById('vsup-capa');
     chip.classList.toggle('vsup-ver', ver);
     if (rep){
-      chip.textContent = rep.n + (rep.n === 1 ? ' observación' : ' observaciones') + (rep.recibido ? '' : ' · falta Recibido');
+      /* Visto y recibido: ya no se vuelve a abrir; espera el próximo. */
+      chip.textContent = rep.recibido ? 'Al día · esperando el próximo informe'
+        : rep.n + (rep.n === 1 ? ' observación' : ' observaciones') + ' · falta Recibido';
       chip.classList.toggle('vsup-falta', !rep.recibido);
     }
   }
   if (panel !== _vozSupUltimo){ _vozSupUltimo = panel; }
+  /* Retroalimentación sin enviar (recargó o cerró): se vuelve a pedir. */
+  const pend = (u && !vozRetroEsAdmin()) ? vozRetroPendiente() : null;
+  if (pend && !_vozRetroBloq && !_vozOcupado && !document.getElementById('vsup-capa')){ vozRetroBloqueo(pend, null); return; }
   const app = document.getElementById('dash-app');
   if (u && panel && app && getComputedStyle(app).display !== 'none') vozSupRevisar(panel);
 }
@@ -41994,7 +42272,7 @@ function vozSupVigilar(){
   b.type = 'button';
   b.addEventListener('click', function(){
     const u = vozSupUsuario(), rep = u ? vozSupRepLeer(u, vozSupPanelActivo()) : null;
-    if (rep) vozSupMostrar(rep);
+    if (rep && !rep.recibido) vozSupMostrar(rep);
   });
   document.body.appendChild(b);
 })();
