@@ -39746,7 +39746,78 @@ function vozRadarCartera(hoy, faltan){
   const cli = C.porTercero.map(function(t){ return { t:t, e:ed(t) }; });
   const pro = P.porTercero.map(function(t){ return { t:t, e:ed(t) }; });
 
+  /* Datos viejos: si World Office no se actualiza, todo lo demás se repite. */
+  const horasAct = d.actualizado ? (Date.now() - new Date(d.actualizado).getTime()) / 3600e3 : 0;
+  if (horasAct > 30){
+    const dias = Math.max(1, Math.round(horasAct / 24));
+    faltan.push({ k:'car-viejo-' + hoy, p:4, tono:'alerta', tit:'La cartera no se está actualizando',
+      t:'Los datos de World Office son del ' + new Date(d.actualizado).toLocaleDateString('es-CO', { day:'numeric', month:'long' }) + ', hace ' + dias + (dias === 1 ? ' día' : ' días') +
+        '. Lo que digo puede estar desactualizado: hay que revisar la sincronización con World Office.',
+      fig:{ t:'numero', v:String(dias), e: dias === 1 ? 'día sin actualizar' : 'días sin actualizar', caida:true } });
+  }
+
+  /* Lo que se movió desde la última foto de otro día: cobros, facturas nuevas y pagos. */
+  const mov = vozCarMovimiento(C, P, hoy);
+  if (mov){
+    const cob = mov.cli.filter(function(x){ return x.d < 0; }), fac = mov.cli.filter(function(x){ return x.d > 0; }), pag = mov.pro.filter(function(x){ return x.d < 0; });
+    const suma = function(l){ return l.reduce(function(s, x){ return s + Math.abs(x.d); }, 0); };
+    const mayor = function(l){ return l.slice().sort(function(a, b){ return Math.abs(b.d) - Math.abs(a.d); })[0]; };
+    const cuando = mov.dias === 1 ? 'ayer' : 'el ' + new Date(mov.fAnt + 'T12:00:00').toLocaleDateString('es-CO', { day:'numeric', month:'long' });
+    const partes = [];
+    if (cob.length) partes.push(cob.length === 1 ? 'Abonó ' + String(cob[0].n).replace(/\.+$/, '') + ' por ' + M(-cob[0].d) + '.'
+      : 'Abonaron ' + cob.length + ' clientes por ' + M(suma(cob)) + ', el mayor ' + String(mayor(cob).n).replace(/\.+$/, '') + ' con ' + M(-mayor(cob).d) + '.');
+    if (fac.length) partes.push('Se facturaron ' + M(suma(fac)) + ' nuevos, sobre todo a ' + String(mayor(fac).n).replace(/\.+$/, '') + '.');
+    if (pag.length) partes.push('Les pagamos ' + M(suma(pag)) + ' a ' + (pag.length === 1 ? '1 proveedor' : pag.length + ' proveedores') + ', el mayor ' + String(mayor(pag).n).replace(/\.+$/, '') + '.');
+    const todos = cob.map(function(x){ return { n:x.n, v:-x.d, txt:'+' + MC(-x.d) + ' cobrado' }; })
+      .concat(fac.map(function(x){ return { n:x.n, v:x.d, txt:MC(x.d) + ' facturado' }; }))
+      .concat(pag.map(function(x){ return { n:x.n, v:-x.d, txt:MC(-x.d) + ' pagado' }; }))
+      .sort(function(a, b){ return b.v - a.v; }).slice(0, 6);
+    faltan.push({ k:'car-mov-' + hoy, p:3.9, tono: cob.length ? 'bien' : (partes.length ? 'dato' : 'alerta'), tit:'Lo que se movió desde ' + cuando,
+      t: partes.length ? 'Desde ' + cuando + ': ' + partes.join(' ')
+                       : 'Desde ' + cuando + ' no se movió un peso en la cartera: ni cobros, ni facturas, ni pagos. ¿Se está gestionando el cobro?',
+      fig: todos.length ? { t:'barras', u:'movimiento por tercero desde ' + cuando, filas:todos }
+                        : { t:'numero', v:'$0', e:'movimiento desde ' + cuando, caida:true } });
+  }
+
   const c90 = cli.filter(function(x){ return x.e.d90_mas > 0; }).sort(function(a, b){ return b.e.d90_mas - a.e.d90_mas; });
+
+  /* RUMBO: el estado de hoy frente a hace 7 y 30 días (cobrar, pagar, la
+     cartera de +90 y la posición neta), y a dónde llega si sigue igual. */
+  const tot90 = c90.reduce(function(s, x){ return s + x.e.d90_mas; }, 0);
+  const rumbo = vozCarRumbo(d.historia || [], hoy, C.total, P.total, tot90);
+  if (rumbo){
+    const pct = function(a, b){ return b ? Math.round((a - b) / b * 100) : null; };
+    const verbo = function(p){ return p > 0 ? 'subió ' + p + '%' : p < 0 ? 'bajó ' + (-p) + '%' : 'quedó igual'; };
+    const b = rumbo.base, hace = rumbo.dias + ' días';
+    const pc = pct(C.total, b.c), pp = pct(P.total, b.p), p90 = (b.c90 != null) ? pct(tot90, b.c90) : null;
+    const netoHoy = C.total - P.total, netoAnt = (b.c || 0) - (b.p || 0);
+    let malos = 0, buenos = 0;
+    if (pc != null){ if (pc >= 5) malos++; else if (pc <= -5) buenos++; }
+    if (p90 != null){ if (p90 >= 5) malos++; else if (p90 <= -5) buenos++; }
+    if (netoHoy < netoAnt && netoHoy < 0) malos++;
+    const veredicto = malos > buenos ? 'Vamos en mala dirección' : buenos > malos ? 'Vamos en buena dirección' : 'Vamos de lado';
+    const proy = rumbo.dias >= 7 && b.c ? C.total + (C.total - b.c) / rumbo.dias * 30 : null;
+    const norte = tot90 > 0 ? 'El norte: bajar la cartera de más de 90 días de ' + M(tot90) + ' a ' + M(tot90 * .8) + ' en 30 días, un 20% menos.' : 'El norte: que nada pase de 90 días.';
+    faltan.push({ k:'car-rumbo-' + hoy, p:3.85, tono: malos > buenos ? 'alerta' : buenos > malos ? 'bien' : 'dato', tit:'Hacia dónde va la cartera',
+      t: veredicto + '. En ' + hace + ', lo que nos deben ' + verbo(pc) + ' (' + M(b.c) + ' a ' + M(C.total) + ')' +
+        (pp != null ? ', lo que debemos ' + verbo(pp) : '') +
+        (p90 != null ? ' y lo de más de 90 días ' + verbo(p90) : '') + '. ' +
+        (rumbo.d7 && rumbo.dias > 7 ? 'Solo en la última semana, lo que nos deben ' + verbo(pct(C.total, rumbo.d7.c)) + '. ' : '') +
+        (proy != null && Math.abs(proy - C.total) / C.total >= .03 ? 'Si sigue este ritmo, en un mes nos deberían ' + M(proy) + '. ' : '') + norte,
+      fig:{ t:'bascula', a:C.total, b:b.c, ta:MC(C.total), tb:MC(b.c), ea:'hoy', eb:'hace ' + hace } });
+  }
+  /* Cliente del día: cada día uno distinto de la lista de +90 días (el
+     primero ya sale en su propia novedad). */
+  if (c90.length > 1){
+    const pool = c90.slice(1, 9), x = pool[vozInfDia() % pool.length];
+    const viejo = (x.t.docs || []).filter(function(dc){ return dc.dias != null; }).sort(function(a, b){ return b.dias - a.dias; })[0];
+    const n90 = (x.t.docs || []).filter(function(dc){ return dc.dias > 90; }).length;
+    faltan.push({ k:'car-foco-' + x.t.terceroId + '-' + hoy, p:3.5, tono:'pide', tit:'El cliente de hoy para llamar',
+      t: String(x.t.tercero).replace(/\.+$/, '') + ' tiene ' + M(x.e.d90_mas) + ' con más de 90 días en ' + n90 + (n90 === 1 ? ' documento' : ' documentos') +
+        (viejo ? '; el más viejo, de ' + viejo.dias + ' días' + (String(viejo.concepto || '').trim() ? ', dice "' + String(viejo.concepto).trim().slice(0, 60) + '"' : '') : '') +
+        '. Hoy le toca: una llamada y una fecha de pago por escrito.',
+      fig:{ t:'numero', v:MC(x.e.d90_mas), e:'de +90 días · ' + String(x.t.tercero).slice(0, 30), caida:true } });
+  }
   if (c90.length){
     const x = c90[0];
     faltan.push({ k:'car-c90-' + x.t.terceroId + '-' + sem, p:3.6, tono:'alerta', tit:'El que más nos debe hace rato',
@@ -39830,6 +39901,71 @@ function vozRadarCartera(hoy, faltan){
   s += '  Mayores acreedores: ' + P.porTercero.slice(0, 10).map(function(t){ return t.tercero + ' ' + vozPesos(t.total) + ' (más viejo ' + t.masViejo + ' d)'; }).join('; ') + '\n';
   if (aud) s += '  AUDITORÍA DE BUENAS PRÁCTICAS (documentos abiertos): ' + aud + '\n';
   return s;
+}
+
+/* Foto diaria de saldos por tercero (en este equipo). Devuelve la de otro
+   día anterior para comparar, o null si aún no hay. */
+function vozCarMovimiento(C, P, hoy){
+  const foto = { c:{}, p:{} };
+  C.porTercero.forEach(function(t){ foto.c[t.terceroId] = [t.tercero, Math.round(t.total || 0)]; });
+  P.porTercero.forEach(function(t){ foto.p[t.terceroId] = [t.tercero, Math.round(t.total || 0)]; });
+  let g = {};
+  try { g = JSON.parse(localStorage.getItem('hortiCarFoto') || '{}') || {}; } catch(e){ g = {}; }
+  if (g.f !== hoy) g = { f:hoy, hoy:foto, fAnt:g.f || null, ant:g.hoy || null };
+  else g.hoy = foto;
+  try { localStorage.setItem('hortiCarFoto', JSON.stringify(g)); } catch(e){}
+  if (!g.ant || !g.fAnt) return null;
+  const dif = function(a, b){
+    const out = [];
+    Object.keys(Object.assign({}, a, b)).forEach(function(id){
+      const d = (a[id] ? a[id][1] : 0) - (b[id] ? b[id][1] : 0);
+      if (Math.abs(d) >= 1000) out.push({ n:(a[id] || b[id])[0], d:d });
+    });
+    return out;
+  };
+  return { cli:dif(foto.c, g.ant.c || {}), pro:dif(foto.p, g.ant.p || {}), fAnt:g.fAnt,
+           dias:Math.round((new Date(hoy + 'T12:00:00') - new Date(g.fAnt + 'T12:00:00')) / 864e5) };
+}
+/* Historia para el rumbo: la del servidor (una foto por día con cobrar y
+   pagar) más una propia de este equipo que también guarda lo de +90 días.
+   Base = la foto más cercana a 30 días atrás (mínimo 3 días). */
+function vozCarRumbo(histServ, hoy, c, p, c90){
+  let h = [];
+  try { h = JSON.parse(localStorage.getItem('hortiCarRumbo') || '[]') || []; } catch(e){ h = []; }
+  h = h.filter(function(x){ return x.f !== hoy; });
+  h.push({ f:hoy, c:Math.round(c), p:Math.round(p), c90:Math.round(c90) });
+  h = h.slice(-90);
+  try { localStorage.setItem('hortiCarRumbo', JSON.stringify(h)); } catch(e){}
+  const dia = function(f){ return Math.round((new Date(hoy + 'T12:00:00') - new Date(String(f).slice(0, 10) + 'T12:00:00')) / 864e5); };
+  const fotos = {};
+  (histServ || []).forEach(function(x){ if (x && x.f && x.c) fotos[String(x.f).slice(0, 10)] = { c:x.c, p:x.p, c90:null }; });
+  h.forEach(function(x){ const o = fotos[x.f] || {}; fotos[x.f] = { c:x.c, p:x.p, c90:x.c90 != null ? x.c90 : o.c90 }; });
+  const lista = Object.keys(fotos).map(function(f){ return Object.assign({ f:f, dias:dia(f) }, fotos[f]); })
+    .filter(function(x){ return x.dias >= 3 && x.dias <= 45; });
+  if (!lista.length) return null;
+  const cerca = function(n){ return lista.slice().sort(function(a, b){ return Math.abs(a.dias - n) - Math.abs(b.dias - n); })[0]; };
+  const base = cerca(30), d7 = lista.some(function(x){ return x.dias >= 5 && x.dias <= 10; }) ? cerca(7) : null;
+  /* Lo de +90 días: si la base no lo tiene, el más viejo que sí lo tenga. */
+  if (base.c90 == null){
+    const con = lista.filter(function(x){ return x.c90 != null; }).sort(function(a, b){ return b.dias - a.dias; })[0];
+    if (con) base.c90 = con.c90;
+  }
+  return { base:base, dias:base.dias, d7:d7 };
+}
+/* Qué novedades de cartera ya vio esta persona y cuándo: lo nuevo va
+   primero y lo ya visto rota, el más antiguo antes. */
+function vozCarVistosClave(){
+  const u = (typeof _usuarioActual !== 'undefined' && _usuarioActual) ? vozNorm(String(_usuarioActual.usuario || '')) : '';
+  return 'hortiVozCarVistos|' + u;
+}
+function vozCarVistosLeer(){
+  try { return JSON.parse(localStorage.getItem(vozCarVistosClave()) || '{}') || {}; } catch(e){ return {}; }
+}
+function vozCarVistosAnotar(claves){
+  const v = vozCarVistosLeer(), hoy = vozHoy(), lim = new Date(Date.now() - 60 * 864e5).toLocaleDateString('en-CA');
+  (claves || []).forEach(function(k){ if (k) v[k] = hoy; });
+  Object.keys(v).forEach(function(k){ if (v[k] < lim) delete v[k]; });
+  try { localStorage.setItem(vozCarVistosClave(), JSON.stringify(v)); } catch(e){}
 }
 
 /* AUDITOR. Lo que un revisor fiscal marcaría en los documentos abiertos:
@@ -40638,7 +40774,21 @@ function vozInfHallazgosTema(tema, hall){
     const nuevos = lista.filter(function(h){ return !dichos[h.k]; });
     lista = nuevos.length ? nuevos : lista.slice().sort(function(a, b){ return String(dichos[a.k]).localeCompare(String(dichos[b.k])); }).slice(0, 1);
   }
-  return lista.slice(0, tema.id === 'cartera' ? 9 : (tema.id === 'dotacion' ? 3 : (tema.id === 'flota' ? 10 : (tema.id === 'personal' ? 7 : VOZ_INF_MAX_TRAMOS)))).map(vozInfTramo).map(function(t){
+  /* Cartera: las del día (rumbo, movimiento, cliente de hoy) siempre;
+     después lo que esta persona no ha visto, y lo visto rota, el más
+     antiguo primero. Así no se recita la misma lista cada mañana. */
+  if (tema.id === 'cartera'){
+    const vis = vozCarVistosLeer();
+    const fijo = /^car-(viejo|rumbo|mov|foco)-/;
+    const prio = function(h){ return fijo.test(h.k) ? 0 : !vis[h.k] ? 1 : 2; };
+    lista = lista.slice().sort(function(a, b){
+      const pa = prio(a), pb = prio(b);
+      if (pa !== pb) return pa - pb;
+      if (pa === 2 && vis[a.k] !== vis[b.k]) return String(vis[a.k]).localeCompare(String(vis[b.k]));
+      return (b.p || 0) - (a.p || 0);
+    });
+  }
+  return lista.slice(0, tema.id === 'cartera' ? 6 : (tema.id === 'dotacion' ? 3 : (tema.id === 'flota' ? 10 : (tema.id === 'personal' ? 7 : VOZ_INF_MAX_TRAMOS)))).map(vozInfTramo).map(function(t){
     if (t.sol){ if (vistos['s:' + t.sol.id]) t.sol = null; else vistos['s:' + t.sol.id] = 1; }
     return t;
   });
@@ -41809,6 +41959,7 @@ async function vozCarteraDiaria(){
     const r = (_vozInfLista || []).find(function(x){ return x.id === 'cartera'; });
     if (!r || !r.tramos.length) return;
     try { localStorage.setItem(clave, '1'); } catch(e){}
+    vozCarVistosAnotar(r.tramos.map(function(x){ return x.k; }));
     const n = r.tramos.filter(function(x){ return x.k; }).length;
     await vozSupBloqueo({ tit:'Cartera de hoy', minimo:2400, tope:7000,
       txt:'Antes de que la revises, te cuento lo más grande que encontré en lo que nos deben y lo que debemos' + (n ? ': ' + n + (n === 1 ? ' novedad.' : ' novedades.') : '.') });
