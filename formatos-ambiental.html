@@ -1289,13 +1289,14 @@ function tomarFirmasCab(){
 function abrirLinea(f, i, previa){
   var l = i >= 0 ? B.lin[i] : {}, h = '<h3>' + (i >= 0 ? 'Editar ' : 'Agregar ') + esc(f.linNombre) + '</h3>';
   f.lin.filter(function(c){ return c.arriba; }).concat(f.lin.filter(function(c){ return !c.arriba; })).forEach(function(c){
-    h += htmlCampo(f, c, l[c.k] || (i < 0 && c.t === 'o' ? previa || c.def : '') || '', 'l-', true);
+    h += htmlCampo(f, c, l[c.k] || (i >= 0 ? '' : c.t === 'o' ? previa || c.def : c.dec ? '1' : '') || '', 'l-', true);
   });
   var conFirma = f.lin.some(function(c){ return c.t === 'firma'; });
   if(conFirma) h += '<div class="campo obl" id="c-l-firma"><div class="et">Firma <span class="req">*</span></div><div class="pad" id="pad"><canvas></canvas><div class="guia"></div><div class="ph">Firme aquí con el dedo</div></div>' +
     '<div class="firma-pie"><span class="firma-gps"></span><button type="button" class="mini" id="limpiar" style="text-decoration:underline">Borrar firma</button></div></div>';
-  h += '<div class="errores" id="err-lin" role="alert"></div><div style="display:flex;gap:10px"><button class="btn" id="cancLin" style="flex:1">Cancelar</button><button class="btn prim" id="okLin" style="flex:2">' + (i >= 0 ? 'Guardar cambios' : 'Agregar') + '</button></div>' +
-    (f.otro && i < 0 ? '<button class="btn ancho" id="otroLin" style="margin-top:10px">' + ICO_MAS.replace('width="20" height="20"', 'width="18" height="18" style="vertical-align:-3px;margin-right:4px"') + 'Agregar otro ' + esc(f.linNombre) + '</button>' : '');
+  h += '<div class="errores" id="err-lin" role="alert"></div>' +
+    (f.otro && i < 0 ? '<button class="btn ancho" id="otroLin" style="margin-bottom:10px">' + ICO_MAS.replace('width="20" height="20"', 'width="18" height="18" style="vertical-align:-3px;margin-right:4px"') + 'Agregar otra referencia</button>' : '') +
+    '<div style="display:flex;gap:10px"><button class="btn" id="cancLin" style="flex:1">Cancelar</button><button class="btn prim" id="okLin" style="flex:2">' + (i >= 0 ? 'Guardar cambios' : 'Agregar') + '</button></div>';
   $('hoja').innerHTML = h;
   abrirHoja();
   var hoja = $('hoja');
@@ -1305,6 +1306,8 @@ function abrirLinea(f, i, previa){
     if(c && c.dec) ev.target.value = ev.target.value.replace(/[^0-9.,]/g, '');
     var cc = ev.target.closest('.campo'); if(cc) cc.classList.remove('falta');
   });
+  /* La cantidad viene en 1: al tocarla queda seleccionada para cambiarla. */
+  hoja.addEventListener('focusin', function(ev){ var c = campo(f, ev.target.dataset.k); if(c && c.dec){ var e = ev.target; setTimeout(function(){ e.select(); }, 60); } });
   hoja.onchange = function(ev){ if(ev.target.dataset.menu) elegirMenu(ev.target); };
   hoja.onclick = function(ev){
     var op = ev.target.closest('.op');
@@ -1321,6 +1324,9 @@ function abrirLinea(f, i, previa){
   if($('otroLin')) $('otroLin').addEventListener('click', function(){ guardarLin(true); });
   $('okLin').addEventListener('click', function(){ guardarLin(false); });
   function guardarLin(otro){
+    /* Después de agregar varias, el botón verde sin producto solo cierra. */
+    var pm = $('l-' + f.lin[0].k + '-m');
+    if(!otro && previa && pm && !pm.value){ cerrarHoja(); $('c-lineas').querySelector('h2').scrollIntoView({ block: 'nearest' }); return; }
     var o = {}, faltan = [];
     f.lin.forEach(function(c){
       if(c.t === 'firma'){
@@ -1342,7 +1348,7 @@ function abrirLinea(f, i, previa){
     if(otro){
       var cu = f.lin.filter(function(c){ return c.arriba; })[0];
       abrirLinea(f, -1, cu && o[cu.k]);
-      $('hoja').querySelector('h3').textContent = 'Agregar otro ' + f.linNombre + ' · van ' + B.lin.length; return;
+      $('hoja').querySelector('h3').textContent = 'Agregar otra referencia · van ' + B.lin.length; return;
     }
     $('c-lineas').querySelector('h2').scrollIntoView({ block: 'nearest' });
   }
