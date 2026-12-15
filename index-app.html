@@ -2891,6 +2891,8 @@ td .preop-fotos{margin-top:0;gap:4px;flex-wrap:nowrap}
 /* ── Control de cortes: vistas, indicadores y Definir cortes ──
    Verde de la casa = adjuntado/facturado; gris = esperado o por llegar;
    rojo solo para lo que ya debió estar. Letra mínima 13 px, ejes 12 px. */
+#panel-cortes .cc-pend{min-height:40px}
+#panel-cortes .cc-pend[hidden]{display:none}
 #panel-cortes .cc-vistas{display:inline-flex;gap:2px;padding:3px;background:var(--s2);border-radius:10px}
 #panel-cortes .cc-vistas button{padding:8px 16px;border:none;border-radius:8px;background:transparent;font-family:'Source Sans 3',sans-serif;font-size:14px;font-weight:700;color:var(--ink-m);cursor:pointer}
 #panel-cortes .cc-vistas button:hover{color:var(--ink)}
@@ -10687,6 +10689,7 @@ html[data-ventas] body{background:
           <button type="button" class="cc-mes-fl" onclick="cambiarMesCalendario(1)" aria-label="Mes siguiente">›</button>
           <button type="button" class="cc-mes-hoy" id="cc-mes-hoy" onclick="_ccIrMesActual()">Este mes</button>
         </span>
+        <button type="button" class="cc-btn cc-pend" id="cc-pend" onclick="_ccPendAbrir()" hidden></button>
       </div>
       <div class="cc-vistas" role="tablist" aria-label="Vista" onkeydown="_ccTeclaVista(event)">
         <button type="button" role="tab" data-vista="ind" class="cc-on" aria-selected="true" aria-controls="cc-v-ind" onclick="_ccVerVista('ind')">Resumen</button>
@@ -27655,6 +27658,7 @@ function renderCalendarioCortes() {
   _ccTipIniciar(); _ccTopIniciar();
   _ccMarcarVista(_ccVista);
   if (_ccAlertaPend) setTimeout(_ccRevisarAlertaFacturas, 0);
+  try { _ccPendBoton(); } catch (e) { console.warn('cortes pendientes:', e); }
 
   if (_ccVista === 'def') { _cdRender(); return; }
   const ocs = _ccOcurrencias();
@@ -27747,13 +27751,12 @@ function _ccPintarGrid(ocs, grid, animar) {
    desde el primer mes con un informe guardado (antes no se usaba el
    sistema) y hasta 6 meses atrás. */
 let _ccAlertaPend = false;
-function _ccRevisarAlertaFacturas() {
-  if (!_ccAlertaPend) return;
-  if (!_calendarioCargado || !_informesUltimaCarga || _informesCargando) return;
-  if (!_ccOpsEstado || _ccOpsEstado === 'cargando') return;
-  if (!document.querySelector('#panel-cortes.active')) return;
-  if (document.querySelector('.cc-alf-fondo')) return;
-  _ccAlertaPend = false;
+/* Los datos que necesita la lista de pendientes ya cargaron. */
+function _ccAlfListo() {
+  return !!(_calendarioCargado && _informesUltimaCarga && !_informesCargando && _ccOpsEstado && _ccOpsEstado !== 'cargando');
+}
+/* Cortes con más de un mes a los que les falta generar o facturar. null: sin informes guardados. */
+function _ccAtrasados() {
   const hoy = new Date(); hoy.setHours(0, 0, 0, 0);
   const limite = new Date(hoy); limite.setMonth(limite.getMonth() - 1);
   let primero = null;
@@ -27763,8 +27766,7 @@ function _ccRevisarAlertaFacturas() {
     const d = new Date(ma.anio, ma.mes, 1);
     if (!primero || d < primero) primero = d;
   });
-  const rz = _rzSeguro();
-  if (!primero && !rz.activo) return;
+  if (!primero) return null;
   const atras = [];
   for (let k = 6; k >= 1; k--) {
     const d = new Date(hoy.getFullYear(), hoy.getMonth() - k, 1);
@@ -27773,7 +27775,30 @@ function _ccRevisarAlertaFacturas() {
       if (o.cie <= limite && o.facEsp > 0 && o.facReal < o.facEsp) atras.push(o);
     });
   }
-  atras.sort((a, b) => a.op.localeCompare(b.op, 'es') || a.cie - b.cie);
+  return atras.sort((a, b) => a.op.localeCompare(b.op, 'es') || a.cie - b.cie);
+}
+/* Botón para volver a la lista después de cerrar el primer mensaje. */
+function _ccPendBoton() {
+  const b = document.getElementById('cc-pend'); if (!b) return;
+  const n = _ccAlfListo() ? (_ccAtrasados() || []).length : 0;
+  b.hidden = !n;
+  b.textContent = 'Cortes pendientes (' + n + ')';
+}
+function _ccPendAbrir() {
+  if (!_ccAlfListo() || document.querySelector('.cc-alf-fondo')) return;
+  _ccAlertaAtras = _ccAtrasados() || [];
+  if (_ccAlertaAtras.length) _ccAlfTabla(_ccAlertaAtras, null); else _ccPendBoton();
+}
+
+function _ccRevisarAlertaFacturas() {
+  if (!_ccAlertaPend) return;
+  if (!_ccAlfListo()) return;
+  if (!document.querySelector('#panel-cortes.active')) return;
+  if (document.querySelector('.cc-alf-fondo')) return;
+  _ccAlertaPend = false;
+  const rz = _rzSeguro(), lista = _ccAtrasados();
+  if (!lista && !rz.activo) return;
+  const atras = lista || [];
   _ccAlertaAtras = atras;
   /* La primera vez el asistente presenta la tabla y exige Recibido. Ya
      recibida (por usuario, en este equipo), solo da el resumen. */
