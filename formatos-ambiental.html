@@ -165,6 +165,11 @@ header .logo{width:60px;height:60px;margin:-6px 0 -6px -2px;filter:drop-shadow(0
 .campo>label,.campo>.et{display:block;font-size:14px;font-weight:600;margin-bottom:5px}
 .campo .req{color:var(--alerta)}
 .campo input,.campo textarea{width:100%;max-width:100%;padding:11px 12px;border:1px solid var(--borde);border-radius:9px;background:#fff;min-height:46px}
+.campo select{width:100%;max-width:100%;padding:11px 12px;border:1px solid var(--borde);border-radius:9px;background:#fff;min-height:46px}
+.campo select:focus{outline:2px solid var(--verde2);outline-offset:-1px}
+.campo.falta select{outline:2px solid var(--alerta);outline-offset:1px}
+.campo.obl.sinllenar select{border:2px solid var(--alerta)}
+.campo select+input{margin-top:8px}
 .campo textarea{min-height:92px;resize:vertical}
 .campo input:focus,.campo textarea:focus{outline:2px solid var(--verde2);outline-offset:-1px}
 .campo.falta input,.campo.falta textarea,.campo.falta .ops{outline:2px solid var(--alerta);outline-offset:1px;border-radius:9px}
@@ -636,6 +641,12 @@ function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(
 function num(v){ return (v == null || v === '') ? '' : Number(v).toLocaleString('es-CO', { maximumFractionDigits: 2 }); }
 function unidad(c){ var m = /\(([^)]+)\)\s*$/.exec(c.et); return m ? m[1] : ''; }
 function campo(f, k){ var t = f.cab.concat(f.lin || []); for(var i = 0; i < t.length; i++) if(t[i].k === k) return t[i]; return null; }
+/* Cantidad con la unidad del registro (formatos con campo unidad). */
+function cantTxt(v, u){
+  u = String(u || '').toLowerCase();
+  if(Number(v) === 1) u = { unidades: 'unidad', carretillas: 'carretilla' }[u] || u;
+  return num(v) + ' ' + u;
+}
 function valTxt(c, v){
   if(v == null || v === '') return '';
   if(c.t === 'f') return fechaTxt(v);
@@ -986,8 +997,12 @@ function pintarLista(f){
         grupoAct = g;
         var delG = rs.filter(function(x){ return (x.cab[f.grupo] || periodoDe(x.cab.fecha) || 'Sin periodo') === g; });
         var tot = delG.reduce(function(s, x){ return s + (Number(x.cab[f.suma]) || 0); }, 0);
+        /* Con varias unidades, un total por cada una: no se suman entre sí. */
+        var porU = {};
+        if(f.unidad) delG.forEach(function(x){ var u = x.cab[f.unidad] || 'Kg'; porU[u] = (porU[u] || 0) + (Number(x.cab[f.suma]) || 0); });
+        var totTxt = f.unidad ? campo(f, f.unidad).op.filter(function(u){ return u in porU; }).map(function(u){ return cantTxt(porU[u], u); }).join(' · ') : cS ? num(tot) + ' ' + unidad(cS) : '';
         h += '<div class="grupo"><span>' + esc(g) + ' · ' + delG.length + ' registro' + (delG.length === 1 ? '' : 's') + '</span>' +
-          (cS ? '<b>' + num(tot) + ' ' + esc(unidad(cS)) + '</b>' : '') + '</div>';
+          (cS ? '<b>' + esc(totTxt) + '</b>' : '') + '</div>';
       }
     }
     var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(r.cab.fecha || '');
@@ -996,7 +1011,7 @@ function pintarLista(f){
     if(f.lin) sub.unshift(r.lin.length + ' ' + f.linNombre + (r.lin.length === 1 ? '' : 's'));
     var der = '';
     if(f.abierta) der = '<span class="estado ' + (esAbierta(f, r.cab[f.abierta.k]) ? 'abierta' : 'cerrada') + '">' + esc(r.cab[f.abierta.k] || '') + '</span>';
-    else if(cS) der = esc(valTxt(cS, r.cab[f.suma]));
+    else if(cS) der = esc(f.unidad ? cantTxt(r.cab[f.suma], r.cab[f.unidad] || 'Kg') : valTxt(cS, r.cab[f.suma]));
     else if(f.der) der = esc(f.der.map(function(k){ return r.cab[k] == null ? '' : r.cab[k]; }).join(' ').trim());
     h += '<button class="reg" onclick="ir(\'#/f/' + f.cod + '/r/' + encodeURIComponent(r.id) + '\')">' +
       '<div class="dia">' + (m ? '<span>' + MESES[Number(m[2]) - 1].slice(0, 3) + ' ' + m[1].slice(2) + '</span><b>' + m[3] + '</b>' : '<span>&nbsp;</span><b>—</b>') + '</div>' +
@@ -1078,6 +1093,15 @@ function htmlCampo(f, c, v, pref, enLinea){
     c.op.forEach(function(o){ h += '<button type="button" class="op" role="radio" aria-checked="' + (v === o) + '" data-k="' + c.k + '" data-v="' + esc(o) + '">' + esc(o) + '</button>'; });
     return h + '</div></div>';
   }
+  /* Lista desplegable en orden alfabético, con "Otra" al final: el dato va
+     siempre en el campo de texto, que solo se ve al elegir "Otra". */
+  if(c.menu){
+    var ops = c.menu.slice().sort(function(a, b){ return a.localeCompare(b, 'es', { sensitivity: 'base' }); }), otra = !!v && ops.indexOf(v) < 0;
+    return h + '<label for="' + id + '-m">' + esc(c.et) + req + '</label><select id="' + id + '-m" data-menu="' + id + '"><option value="">Seleccione…</option>' +
+      ops.map(function(x){ return '<option' + (x === v ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('') +
+      '<option value="*"' + (otra ? ' selected' : '') + '>Otra</option></select>' +
+      '<input type="text" autocomplete="off" id="' + id + '" data-k="' + c.k + '" placeholder="Escriba cuál" aria-label="Otra: escriba cuál" value="' + esc(v) + '"' + (otra ? '' : ' hidden') + '></div>';
+  }
   h += '<label for="' + id + '">' + esc(c.et) + req + '</label>';
   var ph = c.ph ? ' placeholder="' + esc(c.ph) + '"' : '';
   var base = ' id="' + id + '" data-k="' + c.k + '"' + ph;
@@ -1145,6 +1169,13 @@ function vistaForm(f){
   v.addEventListener('click', function(ev){
     var b = ev.target.closest('[data-limpiar]'); if(!b) return;
     var k = b.dataset.limpiar; if(_padsCab[k]) _padsCab[k].limpiar(); B.cab[k] = ''; guardarBorrador();
+  });
+  v.addEventListener('change', function(ev){
+    var m = ev.target.dataset.menu; if(!m) return;
+    var inp = $(m), esOtra = ev.target.value === '*';
+    inp.hidden = !esOtra; inp.value = esOtra ? '' : ev.target.value;
+    inp.dispatchEvent(new Event('input', { bubbles: true }));
+    if(esOtra) inp.focus();
   });
   v.addEventListener('input', function(ev){
     var k = ev.target.dataset.k; if(!k || ev.target.closest('.hoja')) return;
