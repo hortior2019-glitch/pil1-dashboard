@@ -325,6 +325,10 @@ header .logo{width:60px;height:60px;margin:-6px 0 -6px -2px;filter:drop-shadow(0
 .pf-tabla td:nth-child(2){min-width:150px}
 .pf-tabla .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .pf-mal{color:var(--alerta)}
+.pf-puntos{margin:0 0 12px;padding-left:18px;font-size:13px;line-height:1.5}
+.h2-fijo{margin-top:4px;font-size:13.5px;line-height:1.45;color:var(--gris)}
+.h2-fijo b{color:var(--verde)}
+.h2-fijo ul{margin:4px 0 8px;padding-left:18px}
 .pf-firma{border:0;background:none;color:var(--verde);text-decoration:underline;padding:0;cursor:pointer;font-size:12.5px}
 .pf-tabla .firma-ver{width:130px;height:46px;margin:0}
 .pf-pie{margin-top:auto;padding-top:10px;border-top:1px solid #d8d8d8;display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;font-size:11px;color:#6d6d6d}
@@ -348,6 +352,7 @@ header .logo{width:60px;height:60px;margin:-6px 0 -6px -2px;filter:drop-shadow(0
   .pf-casillas{grid-template-columns:repeat(3,1fr)}
   .pf-scroll{overflow:visible}
   .pf-tabla tr{break-inside:avoid}
+  .papel+.papel{break-before:page}
   *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 }
 
@@ -1102,7 +1107,7 @@ function vistaForm(f){
   h += '<div class="caja">';
   var hechos = {};
   f.cab.forEach(function(c){
-    if(hechos[c.k]) return;
+    if(hechos[c.k] || (f.hoja2 && c.h2)) return;
     var g = null;
     JUNTOS.forEach(function(j){ if(!g && j[0] === c.k && j.every(function(k){ return campo(f, k) && f.cab.indexOf(campo(f, k)) >= 0; })) g = j; });
     if(g){
@@ -1115,6 +1120,10 @@ function vistaForm(f){
   h += '</div>';
   if(f.lin) h += '<div class="caja" id="c-lineas"><h2>' + esc(f.linTitulo) + ' <span class="req" style="color:var(--alerta)">*</span></h2><div id="lineas"></div>' +
     '<button type="button" class="btn ancho" id="addLinea">' + ICO_MAS.replace('width="20" height="20"', 'width="18" height="18" style="vertical-align:-3px;margin-right:4px"') + 'Agregar ' + esc(f.linNombre) + '</button></div>';
+  /* Segunda hoja del formato: quién recibe, su firma y el texto fijo. */
+  if(f.hoja2) h += '<div class="caja" id="c-hoja2"><h2>' + esc(f.hoja2.titulo) + '</h2>' +
+    f.cab.filter(function(c){ return c.h2; }).map(function(c){ return htmlCampo(f, c, B.cab[c.k], 'f-', false); }).join('') +
+    '<div class="h2-fijo"><b>' + esc(f.hoja2.fijoTit) + '</b><ul>' + f.hoja2.puntos.map(function(x){ return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' + esc(f.hoja2.nota) + '</div></div>';
   h += '<div class="caja" id="c-fotos"><h2>Evidencia fotográfica <span class="opc">opcional · hasta ' + MAX_FOTOS + '</span></h2><div class="ev-lista" id="evLista"></div>' +
     '<div class="ev-btns"><button type="button" class="btn" id="evCam">' + ICO_CAM + 'Tomar foto</button><button type="button" class="btn" id="evAdj">' + ICO_CLIP + 'Adjuntar</button></div>' +
     '<div class="ayuda">La foto tomada queda con la ubicación GPS; la adjunta queda marcada con la hoja ambiental, sin ubicación.</div>' +
@@ -1130,8 +1139,8 @@ function vistaForm(f){
   f.cab.forEach(function(c){
     if(c.t !== 'firma' || !$('pad-' + c.k)) return;
     var pd = padFirma($('pad-' + c.k), B.cab[c.k] || '');
-    pd.alFirmar(function(){ var png = pd.png(sesionUsuario && sesionUsuario.nombre); if(png){ B.cab[c.k] = png; guardarBorrador(); } });
-    _padsCab[c.k] = pd;
+    pd.alFirmar(function(){ var png = pd.png(quienFirma(c)); if(png){ B.cab[c.k] = png; guardarBorrador(); } });
+    _padsCab[c.k] = pd; pd.campo = c;
   });
   v.addEventListener('click', function(ev){
     var b = ev.target.closest('[data-limpiar]'); if(!b) return;
@@ -1144,6 +1153,12 @@ function vistaForm(f){
     if(c && c.t === 'n') ev.target.value = ev.target.value.replace(/[^0-9.,]/g, '');
     if(c && c.num) ev.target.value = ev.target.value.replace(/[^0-9]/g, '');
     B.cab[k] = ev.target.value;
+    /* Cambió el nombre de quien firma: el sello se actualiza; si la firma
+       venía del borrador ya sellada con otro nombre, se vuelve a pedir. */
+    for(var kp in _padsCab){
+      var pf = _padsCab[kp]; if(pf.campo.firmante !== k || !B.cab[kp]) continue;
+      if(pf.nueva()) B.cab[kp] = pf.png(quienFirma(pf.campo)); else { pf.limpiar(); B.cab[kp] = ''; aviso('Cambió el nombre: firme de nuevo.'); }
+    }
     if(k === 'fecha' && $('v-periodo')) $('v-periodo').textContent = periodoDe(B.cab.fecha) || '—';
     ev.target.closest('.campo').classList.remove('falta');
     pintarSuma(f); guardarBorrador();
@@ -1223,10 +1238,12 @@ function pintarSuma(f){
 
 /* ── HOJA DE UNA LÍNEA (asistente con su firma, o producto) ── */
 var _pad = null, _padsCab = {};
+/* Nombre del sello: quien diligencia, o el que diga el campo firmante. */
+function quienFirma(c){ return c && c.firmante ? String(B.cab[c.firmante] || '').trim() : sesionUsuario && sesionUsuario.nombre; }
 /* Pasa a B.cab la firma recién hecha; devuelve las que no tienen GPS. */
 function tomarFirmasCab(){
   var sin = [];
-  for(var k in _padsCab){ var pd = _padsCab[k]; if(pd.sinGeo()) sin.push(k); else if(pd.nueva()) B.cab[k] = pd.png(sesionUsuario && sesionUsuario.nombre); }
+  for(var k in _padsCab){ var pd = _padsCab[k]; if(pd.sinGeo()) sin.push(k); else if(pd.nueva()) B.cab[k] = pd.png(quienFirma(pd.campo)); }
   return sin;
 }
 function abrirLinea(f, i){
@@ -1512,31 +1529,35 @@ function partirTexto(ctx, txt, ancho){
 function documentoWa(info){
   var f = info.f, cab = info.cab, vis = camposVisibles(f, cab);
   var firmaCol = f.lin && f.lin.some(function(c){ return c.t === 'firma'; });
-  var cFir = f.cab.filter(function(c){ return c.t === 'firma'; })[0];
-  return Promise.all([cargarImg(cFir && /^data:image/.test(cab[cFir.k] || '') ? cab[cFir.k] : '')].concat((firmaCol ? info.lin : []).map(function(l){ return cargarImg(l.firma); }))).then(function(firmas){
-    var firmaCab = firmas.shift();
+  var cFir = f.cab.filter(function(c){ return c.t === 'firma' && !c.h2; })[0], cRec = f.hoja2 && f.cab.filter(function(c){ return c.t === 'firma' && c.h2; })[0];
+  var imgDe = function(c){ return cargarImg(c && /^data:image/.test(cab[c.k] || '') ? cab[c.k] : ''); };
+  return Promise.all([imgDe(cFir), imgDe(cRec)].concat((firmaCol ? info.lin : []).map(function(l){ return cargarImg(l.firma); }))).then(function(firmas){
+    var firmaCab = firmas.shift(), firmaRec = firmas.shift();
     var W = 1240, M = 70, ETQ = 380, VAL = W - 2 * M - ETQ - 24, FUENTE = "'Source Sans 3','Segoe UI',Arial,sans-serif";
     var cv = document.createElement('canvas'), ctx = cv.getContext('2d');
-    var cortes = [];
+    var cortes = [], saltos = [];
     function dibujar(pintar){
-      var y = 0; cortes = [];
+      var y = 0; cortes = []; saltos = [];
+      function cabeza(pag){
       /* Encabezado */
       ctx.font = '700 38px ' + FUENTE;
       var tl = partirTexto(ctx, f.largo || f.nombre, W - 2 * M);
       var hHead = 104 + (tl.length - 1) * 44 + 46;
       if(pintar){
-        ctx.fillStyle = '#1C5636'; ctx.fillRect(0, 0, W, hHead);
-        ctx.fillStyle = '#fff'; ctx.font = '600 22px ' + FUENTE; ctx.fillText('HORTI ORGANIC · SISTEMA DE GESTIÓN AMBIENTAL', M, 56);
-        ctx.font = '700 38px ' + FUENTE; tl.forEach(function(s, i){ ctx.fillText(s, M, 104 + i * 44); });
+        ctx.fillStyle = '#1C5636'; ctx.fillRect(0, y, W, hHead);
+        ctx.fillStyle = '#fff'; ctx.font = '600 22px ' + FUENTE; ctx.fillText('HORTI ORGANIC · SISTEMA DE GESTIÓN AMBIENTAL', M, y + 56);
+        ctx.font = '700 38px ' + FUENTE; tl.forEach(function(s, i){ ctx.fillText(s, M, y + 104 + i * 44); });
       }
-      y = hHead;
+      y += hHead;
       ctx.font = '600 24px ' + FUENTE;
       if(pintar){ ctx.fillStyle = '#E7EFE9'; ctx.fillRect(0, y, W, 64); ctx.fillStyle = '#1C5636';
-        ctx.fillText(f.cod + (info.n ? '   ·   N° ' + info.n : '') + '   ·   Fecha ' + fechaTxt(cab.fecha || hoyISO()), M, y + 41); }
+        ctx.fillText(f.cod + (info.n ? '   ·   N° ' + info.n : '') + '   ·   Fecha ' + fechaTxt(cab.fecha || hoyISO()) + (f.hoja2 ? '   ·   Página ' + pag : ''), M, y + 41); }
       y += 64 + 30;
       if(info.ejemplo){ if(pintar){ ctx.fillStyle = '#B3261E'; ctx.font = '700 26px ' + FUENTE; ctx.fillText('EJEMPLO · NO QUEDA REGISTRADO', M, y + 10); } y += 50; }
+      }
+      cabeza(1);
       /* Campos */
-      vis.forEach(function(c){
+      function pintarCampo(c){
         if(c.k === 'fecha') return;
         var v = valCab(f, c, info) || '—';
         ctx.font = '600 22px ' + FUENTE; var le = partirTexto(ctx, c.et, ETQ);
@@ -1548,7 +1569,8 @@ function documentoWa(info){
           ctx.fillStyle = '#D5E0D8'; ctx.fillRect(M, y + h - 2, W - 2 * M, 2);
         }
         y += h; cortes.push(y);
-      });
+      }
+      vis.filter(function(c){ return !(f.hoja2 && c.h2); }).forEach(pintarCampo);
       /* Líneas (asistentes, productos, elementos…) */
       if(f.lin && info.lin.length){
         y += 30;
@@ -1570,7 +1592,7 @@ function documentoWa(info){
         });
       }
       /* Firma de quien diligencia, con su sello GPS */
-      if(cFir){
+      function pintarFirma(cFir, firmaCab){
         y += 30; cortes.push(y);
         if(pintar){
           ctx.fillStyle = '#5F6B63'; ctx.font = '600 22px ' + FUENTE; ctx.fillText(cFir.et, M, y + 22);
@@ -1578,6 +1600,21 @@ function documentoWa(info){
           else { ctx.fillStyle = '#B3261E'; ctx.font = '400 22px ' + FUENTE; ctx.fillText('Sin firma', M, y + 70); }
         }
         y += 36 + 180;
+      }
+      if(cFir) pintarFirma(cFir, firmaCab);
+      /* Segunda hoja del formato, en página aparte */
+      if(f.hoja2){
+        y += 20; saltos.push(y); cabeza(2);
+        if(pintar){ ctx.fillStyle = '#1C5636'; ctx.font = '700 28px ' + FUENTE; ctx.fillText(f.hoja2.titulo, M, y + 24); }
+        y += 50;
+        vis.filter(function(c){ return c.h2; }).forEach(pintarCampo);
+        if(cRec) pintarFirma(cRec, firmaRec);
+        y += 34;
+        if(pintar){ ctx.fillStyle = '#1C5636'; ctx.font = '700 28px ' + FUENTE; ctx.fillText(f.hoja2.fijoTit, M, y + 24); }
+        y += 62; ctx.font = '400 24px ' + FUENTE;
+        var ren = f.hoja2.puntos.map(function(x){ return '• ' + x; }).concat([''], partirTexto(ctx, f.hoja2.nota, W - 2 * M));
+        if(pintar) ctx.fillStyle = '#1B1B1B';
+        ren.forEach(function(s){ if(pintar) ctx.fillText(s, M, y); y += s ? 34 : 14; });
       }
       /* Pie */
       y += 40;
@@ -1591,7 +1628,7 @@ function documentoWa(info){
     cv.width = W; cv.height = 2000; var H = dibujar(false);
     cv.width = W; cv.height = Math.max(H, 600);
     ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, cv.height);
-    dibujar(true); cv._cortes = cortes;
+    dibujar(true); cv._cortes = cortes; cv._saltos = saltos;
     var pdf = canvasAPdf(cv);
     return new File([pdf], f.cod + (info.n ? ' N' + info.n : '') + ' ' + f.nombre.replace(/[\\/:*?"<>|]/g, '') + '.pdf', { type: 'application/pdf' });
   }).catch(function(){ return null; });
@@ -1603,9 +1640,10 @@ function canvasAPdf(cv){
   var PW = 612, PH = 792, MG = 24, escala = (PW - 2 * MG) / cv.width, altoPag = Math.floor((PH - 2 * MG) / escala);
   var paginas = [], y = 0;
   while(y < cv.height){
-    var h = Math.min(altoPag, cv.height - y);
+    var sig = (cv._saltos || []).filter(function(s){ return s > y; })[0] || cv.height;   /* página nueva obligada */
+    var h = Math.min(altoPag, sig - y);
     /* Cortar solo entre filas (los cortes los anota el dibujo). */
-    if(y + h < cv.height && cv._cortes){
+    if(y + h < sig && cv._cortes){
       var mejor = 0; cv._cortes.forEach(function(c){ if(c > y + 200 && c <= y + h && c > mejor) mejor = c; });
       if(mejor) h = mejor - y;
     }
@@ -1759,24 +1797,26 @@ var FRANJA = '<svg viewBox="0 0 150 1056" preserveAspectRatio="none" aria-hidden
   '<path d="M0 0H71C60 90 100 170 96 300C92 420 55 470 60 600C65 720 104 790 99 900C96 960 82 1010 86 1056H0Z" fill="url(#pfPatron)"/></svg>';
 function hojaRegistro(f, r){
   var reg = r.registrado ? fechaTxt(r.registrado.slice(0, 10)) : '';
-  var h = '<article class="papel"><div class="pf-franja">' + FRANJA + '</div>' +
+  function cabeza(pag){ return '<article class="papel"><div class="pf-franja">' + FRANJA + '</div>' +
     '<div class="pf-top"><div class="pf-logo"><img src="https://raw.githubusercontent.com/hortior2019-glitch/pil1-dashboard/main/logo-acceso-directo.png" alt="Horti Organic" onerror="this.style.visibility=\'hidden\'"><div class="pf-nit">NIT. 800.135.337-9</div></div>' +
     '<table class="pf-codigo"><tr><th>Código</th><td>' + esc(f.cod) + '</td></tr>' +
     '<tr><th>Fecha</th><td>' + esc(fechaTxt(r.cab.fecha) || '—') + '</td></tr>' +
-    (r.cab.n ? '<tr><th>N°</th><td>' + esc(r.cab.n) + '</td></tr>' : '') + '</table></div>' +
-    '<h1 class="pf-tit">' + esc(f.largo) + '</h1><div class="pf-org">Horti Organic SAS CI BIC · Sistema de Gestión Ambiental</div>' +
+    (r.cab.n ? '<tr><th>N°</th><td>' + esc(r.cab.n) + '</td></tr>' : '') + (f.hoja2 ? '<tr><th>Página</th><td>' + pag + '</td></tr>' : '') + '</table></div>' +
+    '<h1 class="pf-tit">' + esc(f.largo) + '</h1><div class="pf-org">Horti Organic SAS CI BIC · Sistema de Gestión Ambiental</div>'; }
+  var h = cabeza(1) +
     (f.objetivo ? '<p class="pf-obj"><b>Objetivo:</b> ' + esc(f.objetivo) + '</p>' : '');
 
   /* Cabecera en casillas: etiqueta pequeña arriba, dato abajo. Los
      textos largos ocupan el ancho completo. */
+  function casillas(cs){
   var cortas = '', largas = '';
-  f.cab.forEach(function(c){
+  cs.forEach(function(c){
     if(c.si && r.cab[c.si.k] !== c.si.v) return;
     if(c.k === 'fecha' || c.t === 'consec') return;   /* ya van en el recuadro del código */
     var v = c.t === 'fijo' ? (r.cab[c.k] || c.valor) : r.cab[c.k];
     var t = valTxt(c, v);
     if(c.t === 'firma'){
-      largas += '<div class="pf-c ancho"><span>' + esc(c.et) + '</span><div>' + (v === 'si' ? '<div id="fir-0"><button class="pf-firma" data-firma="0">Ver firma</button></div>' : '<span class="pf-vacio">—</span>') + '</div></div>';
+      largas += '<div class="pf-c ancho"><span>' + esc(c.et) + '</span><div>' + (v === 'si' ? '<div id="fir-' + c.k + '"><button class="pf-firma" data-firma="0" data-campo="' + c.k + '">Ver firma</button></div>' : c.h2 && v ? esc(v) : '<span class="pf-vacio">—</span>') + '</div></div>';
       return;
     }
     if(f.abierta && c.k === f.abierta.k && t) t = '<span class="estado ' + (esAbierta(f, t) ? 'abierta' : 'cerrada') + '">' + esc(t) + '</span>';
@@ -1787,7 +1827,9 @@ function hojaRegistro(f, r){
   });
   /* Las casillas cortas primero y los textos largos al final, a todo el
      ancho: así la cuadrícula no queda con huecos. */
-  h += '<div class="pf-casillas">' + cortas + largas + '</div>';
+  return '<div class="pf-casillas">' + cortas + largas + '</div>';
+  }
+  h += casillas(f.cab.filter(function(c){ return !(f.hoja2 && c.h2); }));
 
   /* Lista en tabla. Las columnas que nadie llenó no se dibujan. */
   if(f.lin){
@@ -1805,6 +1847,13 @@ function hojaRegistro(f, r){
     h += '</tbody></table></div>';
   }
 
+  var mod = r.modificadoPor ? ' · Modificado por ' + esc(r.modificadoPor) + (r.modificado ? ' el ' + fechaTxt(r.modificado.slice(0, 10)) : '') : '';
+  var pie = '<div class="pf-pie"><span>' + (r.origen === 'Migrado' ? 'Migrado de registros anteriores' : 'Registrado por ' + esc(r.quien || r.usuario) + (reg ? ' el ' + reg : '')) + mod + '</span>' +
+    '<span>Km. 5 vía Zipaquirá · Nemocón · www.hortiorganic.com</span></div></article>';
+  /* Segunda hoja del formato: quién recibió, su firma y el texto fijo. */
+  if(f.hoja2) h += pie + cabeza(2) + '<h2 class="pf-sub">' + esc(f.hoja2.titulo) + '</h2>' + casillas(f.cab.filter(function(c){ return c.h2; })) +
+    '<h2 class="pf-sub">' + esc(f.hoja2.fijoTit) + '</h2><ul class="pf-puntos">' + f.hoja2.puntos.map(function(x){ return '<li>' + esc(x) + '</li>'; }).join('') + '</ul><p class="pf-obj">' + esc(f.hoja2.nota) + '</p>';
+
   /* Evidencia fotográfica: se cargan al abrir; bajo cada una, su GPS
      (con enlace al mapa) o la hoja ambiental si fue adjunta. */
   if(r.fotos && r.fotos.length){
@@ -1817,11 +1866,7 @@ function hojaRegistro(f, r){
     });
     h += '</div>';
   }
-
-  var mod = r.modificadoPor ? ' · Modificado por ' + esc(r.modificadoPor) + (r.modificado ? ' el ' + fechaTxt(r.modificado.slice(0, 10)) : '') : '';
-  h += '<div class="pf-pie"><span>' + (r.origen === 'Migrado' ? 'Migrado de registros anteriores' : 'Registrado por ' + esc(r.quien || r.usuario) + (reg ? ' el ' + reg : '')) + mod + '</span>' +
-    '<span>Km. 5 vía Zipaquirá · Nemocón · www.hortiorganic.com</span></div></article>';
-  return h;
+  return h + pie;
 }
 function vistaDetalle(f, id){
   var r = (R[f.cod] || []).filter(function(x){ return x.id === id; })[0];
@@ -1854,8 +1899,8 @@ function vistaDetalle(f, id){
   $('vista').addEventListener('click', function(ev){
     var b = ev.target.closest('[data-firma]');
     if(b){
-      var no = b.dataset.firma, cont = $('fir-' + no); cont.innerHTML = '<span class="s">Cargando firma…</span>';
-      apiPost('firma', { formato: f.cod, id: r.id, no: Number(no) }).then(function(j){
+      var no = b.dataset.firma, campoF = b.dataset.campo || '', cont = $('fir-' + (campoF || no)); cont.innerHTML = '<span class="s">Cargando firma…</span>';
+      apiPost('firma', { formato: f.cod, id: r.id, no: Number(no), campo: campoF }).then(function(j){
         cont.innerHTML = j && j.ok ? '<img class="firma-ver" src="' + j.data + '" alt="Firma">' : '<span class="s">' + esc((j && j.error) || 'No se pudo cargar.') + '</span>';
       }).catch(function(){ cont.innerHTML = '<span class="s">Sin conexión.</span>'; });
       return;
