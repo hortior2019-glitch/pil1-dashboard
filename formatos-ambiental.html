@@ -651,8 +651,10 @@ function valTxt(c, v){
   if(v == null || v === '') return '';
   if(c.t === 'f') return fechaTxt(v);
   if(c.t === 'n') return num(v) + (unidad(c) ? ' ' + unidad(c) : '');
+  if(c.dec) return esNum(v) ? num(String(v).replace(',', '.')) : String(v);
   return String(v);
 }
+function esNum(v){ return Number(String(v).replace(',', '.')) > 0; }
 function nuevoId(){ return (Date.now().toString(36) + Math.random().toString(36).slice(2, 8)).slice(0, 16); }
 var _avisoT = null;
 function aviso(t){ var a = $('aviso'); a.textContent = t; a.classList.add('on'); clearTimeout(_avisoT); _avisoT = setTimeout(function(){ a.classList.remove('on'); }, 3200); }
@@ -1112,7 +1114,7 @@ function htmlCampo(f, c, v, pref, enLinea){
   else if(c.t === 'e') h += '<input type="text" inputmode="numeric" autocomplete="off"' + base + ' value="' + esc(v) + '">';
   else {
     var lista = c.sug ? [] : sugerencias(f, c.k, enLinea);
-    h += '<input type="text"' + (c.num ? ' inputmode="numeric"' : '') + ' autocomplete="off"' + base + ' value="' + esc(v) + '"' + (lista.length ? ' list="dl-' + id + '"' : '') + '>';
+    h += '<input type="text"' + (c.num ? ' inputmode="numeric"' : c.dec ? ' inputmode="decimal"' : '') + ' autocomplete="off"' + base + ' value="' + esc(v) + '"' + (lista.length ? ' list="dl-' + id + '"' : '') + '>';
     if(lista.length) h += '<datalist id="dl-' + id + '">' + lista.map(function(x){ return '<option value="' + esc(x) + '">'; }).join('') + '</datalist>';
     if(c.sug) h += '<div class="sugs">' + c.sug.map(function(x){ return '<button type="button" class="sug" data-para="' + id + '">' + esc(x) + '</button>'; }).join('') + '</div>';
   }
@@ -1171,11 +1173,8 @@ function vistaForm(f){
     var k = b.dataset.limpiar; if(_padsCab[k]) _padsCab[k].limpiar(); B.cab[k] = ''; guardarBorrador();
   });
   v.addEventListener('change', function(ev){
-    var m = ev.target.dataset.menu; if(!m) return;
-    var inp = $(m), esOtra = ev.target.value === '*';
-    inp.hidden = !esOtra; inp.value = esOtra ? '' : ev.target.value;
-    inp.dispatchEvent(new Event('input', { bubbles: true }));
-    if(esOtra) inp.focus();
+    if(!ev.target.dataset.menu) return;
+    elegirMenu(ev.target);
   });
   v.addEventListener('input', function(ev){
     var k = ev.target.dataset.k; if(!k || ev.target.closest('.hoja')) return;
@@ -1239,7 +1238,16 @@ function vistaForm(f){
   });
   pintarLineas(f); pintarSuma(f); pintarFotos();
 }
+/* Lista desplegable: pasa lo elegido al campo de texto; "Otra" lo abre. */
+function elegirMenu(sel){
+  var inp = $(sel.dataset.menu), esOtra = sel.value === '*';
+  inp.hidden = !esOtra; inp.value = esOtra ? '' : sel.value;
+  inp.dispatchEvent(new Event('input', { bubbles: true }));
+  if(esOtra) inp.focus();
+}
 function resLinea(f, l){
+  var cu = f.lin.filter(function(c){ return c.arriba; })[0], cd = f.lin.filter(function(c){ return c.dec; })[0];
+  if(cu && cd && l[cu.k] && esNum(l[cd.k])) return [cantTxt(String(l[cd.k]).replace(',', '.'), l[cu.k]), l.obs].filter(Boolean).join(' · ');
   return f.lin.slice(1).filter(function(c){ return c.t !== 'firma' && l[c.k] != null && String(l[c.k]) !== ''; })
     .map(function(c){ return (c.corto ? c.corto + ' ' : '') + l[c.k]; }).join(' · ');
 }
@@ -1277,22 +1285,30 @@ function tomarFirmasCab(){
   for(var k in _padsCab){ var pd = _padsCab[k]; if(pd.sinGeo()) sin.push(k); else if(pd.nueva()) B.cab[k] = pd.png(quienFirma(pd.campo)); }
   return sin;
 }
-function abrirLinea(f, i){
+/* previa: la unidad de la línea anterior, al agregar varias seguidas. */
+function abrirLinea(f, i, previa){
   var l = i >= 0 ? B.lin[i] : {}, h = '<h3>' + (i >= 0 ? 'Editar ' : 'Agregar ') + esc(f.linNombre) + '</h3>';
-  f.lin.forEach(function(c){ h += htmlCampo(f, c, l[c.k] || '', 'l-', true); });
+  f.lin.filter(function(c){ return c.arriba; }).concat(f.lin.filter(function(c){ return !c.arriba; })).forEach(function(c){
+    h += htmlCampo(f, c, l[c.k] || (i < 0 && c.t === 'o' ? previa || c.def : '') || '', 'l-', true);
+  });
   var conFirma = f.lin.some(function(c){ return c.t === 'firma'; });
   if(conFirma) h += '<div class="campo obl" id="c-l-firma"><div class="et">Firma <span class="req">*</span></div><div class="pad" id="pad"><canvas></canvas><div class="guia"></div><div class="ph">Firme aquí con el dedo</div></div>' +
     '<div class="firma-pie"><span class="firma-gps"></span><button type="button" class="mini" id="limpiar" style="text-decoration:underline">Borrar firma</button></div></div>';
-  h += '<div class="errores" id="err-lin" role="alert"></div><div style="display:flex;gap:10px"><button class="btn" id="cancLin" style="flex:1">Cancelar</button><button class="btn prim" id="okLin" style="flex:2">' + (i >= 0 ? 'Guardar cambios' : 'Agregar') + '</button></div>';
+  h += '<div class="errores" id="err-lin" role="alert"></div><div style="display:flex;gap:10px"><button class="btn" id="cancLin" style="flex:1">Cancelar</button><button class="btn prim" id="okLin" style="flex:2">' + (i >= 0 ? 'Guardar cambios' : 'Agregar') + '</button></div>' +
+    (f.otro && i < 0 ? '<button class="btn ancho" id="otroLin" style="margin-top:10px">' + ICO_MAS.replace('width="20" height="20"', 'width="18" height="18" style="vertical-align:-3px;margin-right:4px"') + 'Agregar otro ' + esc(f.linNombre) + '</button>' : '');
   $('hoja').innerHTML = h;
   abrirHoja();
   var hoja = $('hoja');
   hoja.addEventListener('input', function(ev){
     var c = campo(f, ev.target.dataset.k);
     if(c && (c.num || c.t === 'e')) ev.target.value = ev.target.value.replace(/[^0-9]/g, '');
+    if(c && c.dec) ev.target.value = ev.target.value.replace(/[^0-9.,]/g, '');
     var cc = ev.target.closest('.campo'); if(cc) cc.classList.remove('falta');
   });
+  hoja.onchange = function(ev){ if(ev.target.dataset.menu) elegirMenu(ev.target); };
   hoja.onclick = function(ev){
+    var op = ev.target.closest('.op');
+    if(op){ op.parentNode.querySelectorAll('.op').forEach(function(x){ x.setAttribute('aria-checked', x === op); }); op.closest('.campo').classList.remove('falta'); return; }
     var s = ev.target.closest('.sug'); if(!s) return;
     var inp = $(s.dataset.para); inp.value = inp.value === s.textContent ? '' : s.textContent;
     var cc = inp.closest('.campo'); if(cc) cc.classList.remove('falta');
@@ -1302,15 +1318,19 @@ function abrirLinea(f, i){
     $('limpiar').addEventListener('click', function(){ _pad.limpiar(); });
   }
   $('cancLin').addEventListener('click', cerrarHoja);
-  $('okLin').addEventListener('click', function(){
+  if($('otroLin')) $('otroLin').addEventListener('click', function(){ guardarLin(true); });
+  $('okLin').addEventListener('click', function(){ guardarLin(false); });
+  function guardarLin(otro){
     var o = {}, faltan = [];
     f.lin.forEach(function(c){
       if(c.t === 'firma'){
         if(_pad && _pad.sinGeo()){ faltan.push('ubicación GPS de la firma (active el GPS)'); $('c-l-firma').classList.add('falta'); return; }
         o[c.k] = _pad && !_pad.vacio() ? _pad.png(($('l-nombre') || {}).value) : ''; if(c.req && !o[c.k]){ faltan.push('firma'); $('c-l-firma').classList.add('falta'); } return; }
-      var e = $('l-' + c.k); o[c.k] = e ? e.value.trim() : '';
+      var e = $('l-' + c.k), eo = c.t === 'o' && $('c-l-' + c.k).querySelector('[aria-checked="true"]');
+      o[c.k] = eo ? eo.dataset.v : e ? e.value.trim() : '';
       if(c.req && !o[c.k]){ faltan.push(c.et.toLowerCase()); $('c-l-' + c.k).classList.add('falta'); }
-      if(c.num && o[c.k] && !/^\d{4,12}$/.test(o[c.k])){ faltan.push(c.et.toLowerCase() + ' válida'); $('c-l-' + c.k).classList.add('falta'); }
+      if(c.dec && o[c.k] && !esNum(o[c.k])){ faltan.push(c.et.toLowerCase() + ' en número'); $('c-l-' + c.k).classList.add('falta'); }
+      if(c.num && o[c.k] && !/^\d{3,15}$/.test(o[c.k])){ faltan.push(c.et.toLowerCase() + ' (entre 3 y 15 dígitos)'); $('c-l-' + c.k).classList.add('falta'); }
     });
     if(faltan.length){ var er = $('err-lin'); er.textContent = 'Falta: ' + faltan.join(', ') + '.'; er.classList.add('on'); return; }
     if(f.cod === 'SGA-FR-009'){
@@ -1319,8 +1339,13 @@ function abrirLinea(f, i){
     }
     if(i >= 0) B.lin[i] = o; else B.lin.push(o);
     cerrarHoja(); pintarLineas(f); guardarBorrador();
+    if(otro){
+      var cu = f.lin.filter(function(c){ return c.arriba; })[0];
+      abrirLinea(f, -1, cu && o[cu.k]);
+      $('hoja').querySelector('h3').textContent = 'Agregar otro ' + f.linNombre + ' · van ' + B.lin.length; return;
+    }
     $('c-lineas').querySelector('h2').scrollIntoView({ block: 'nearest' });
-  });
+  }
   var primero = hoja.querySelector('input'); if(primero && i < 0) setTimeout(function(){ primero.focus(); }, 250);
 }
 function abrirHoja(){ $('velo').classList.add('on'); $('hoja').classList.add('on'); }
@@ -1766,6 +1791,7 @@ function validar(f){
     if(['fijo', 'cuenta', 'periodo', 'consec'].indexOf(c.t) >= 0) return;
     if(c.si && (B.cab[c.si.k] || '') !== c.si.v) return;
     var v = String(B.cab[c.k] || '').trim(), mal = false;
+    if(v && c.num && !/^\d{3,15}$/.test(v)){ faltan.push(c.et + ' (entre 3 y 15 dígitos; tiene ' + v.replace(/\D/g, '').length + ')'); var en = $('c-f-' + c.k); if(en) en.classList.add('falta'); return; }
     if(c.req && !v) mal = true;
     else if(v && c.t === 'n' && isNaN(Number(v.replace(',', '.')))) mal = true;
     else if(v && c.t === 'f' && v > hoyISO() && !c.futura) mal = true;
@@ -1773,7 +1799,7 @@ function validar(f){
   });
   if(f.lin){
     if(!B.lin.length){ faltan.push('al menos un ' + f.linNombre); $('c-lineas').classList.add('falta'); }
-    B.lin.forEach(function(l){ l._falta = f.lin.some(function(c){ return c.req && !l[c.k]; }); if(l._falta) faltan.push('datos de ' + (l[f.lin[0].k] || 'una línea')); });
+    B.lin.forEach(function(l){ l._falta = f.lin.some(function(c){ return (c.req && !l[c.k]) || (c.dec && l[c.k] && !esNum(l[c.k])); }); if(l._falta) faltan.push('datos de ' + (l[f.lin[0].k] || 'una línea')); });
     pintarLineas(f);
   }
   if(f.cod === 'SGA-FR-009' && !faltan.length){
