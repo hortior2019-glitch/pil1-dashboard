@@ -1598,6 +1598,8 @@ function documentoWa(info){
     var W = 1240, M = 70, ETQ = 380, VAL = W - 2 * M - ETQ - 24, FUENTE = "'Source Sans 3','Segoe UI',Arial,sans-serif";
     var cv = document.createElement('canvas'), ctx = cv.getContext('2d');
     var cortes = [], saltos = [];
+    /* Lo migrado trae texto en la firma ("Planilla física"). */
+    function sinFirma(v){ v = String(v || ''); return v && v !== 'si' && !/^data:/.test(v) ? v.slice(0, 22) : 'Sin firma'; }
     function dibujar(pintar){
       var y = 0; cortes = []; saltos = [];
       function cabeza(pag){
@@ -1618,6 +1620,11 @@ function documentoWa(info){
       if(info.ejemplo){ if(pintar){ ctx.fillStyle = '#B3261E'; ctx.font = '700 26px ' + FUENTE; ctx.fillText('EJEMPLO · NO QUEDA REGISTRADO', M, y + 10); } y += 50; }
       }
       cabeza(1);
+      if(info.descarga && f.objetivo){
+        ctx.font = '400 22px ' + FUENTE; var lo = partirTexto(ctx, 'Objetivo: ' + f.objetivo, W - 2 * M);
+        if(pintar){ ctx.fillStyle = '#3D4A42'; lo.forEach(function(s, i){ ctx.fillText(s, M, y + 20 + i * 30); }); }
+        y += lo.length * 30 + 20;
+      }
       /* Campos */
       function pintarCampo(c){
         if(c.k === 'fecha') return;
@@ -1647,7 +1654,7 @@ function documentoWa(info){
             ctx.fillStyle = '#5F6B63'; ctx.font = '600 22px ' + FUENTE; ctx.fillText(String(i + 1), M, y + 28);
             ctx.fillStyle = '#1B1B1B'; ctx.font = '600 24px ' + FUENTE; lt.forEach(function(s, j){ ctx.fillText(s, M + 60, y + 28 + j * 30); });
             ctx.fillStyle = '#3D4A42'; ctx.font = '400 21px ' + FUENTE; lr.forEach(function(s, j){ ctx.fillText(s, M + 60, y + 28 + lt.length * 30 + j * 27); });
-            if(firmaCol){ var im = firmas[i]; if(im){ var k = Math.min(220 / im.width, 76 / im.height); ctx.drawImage(im, W - M - 220, y + 4, im.width * k, im.height * k); } else { ctx.fillStyle = '#B3261E'; ctx.font = '400 20px ' + FUENTE; ctx.fillText('Sin firma', W - M - 220, y + 40); } }
+            if(firmaCol){ var im = firmas[i]; if(im){ var k = Math.min(220 / im.width, 76 / im.height); ctx.drawImage(im, W - M - 220, y + 4, im.width * k, im.height * k); } else { ctx.fillStyle = '#B3261E'; ctx.font = '400 20px ' + FUENTE; ctx.fillText(sinFirma(l.firma), W - M - 220, y + 40); } }
             ctx.fillStyle = '#E3E9E5'; ctx.fillRect(M, y + h - 2, W - 2 * M, 2);
           }
           y += h; cortes.push(y);
@@ -1659,7 +1666,7 @@ function documentoWa(info){
         if(pintar){
           ctx.fillStyle = '#5F6B63'; ctx.font = '600 22px ' + FUENTE; ctx.fillText(cFir.et, M, y + 22);
           if(firmaCab){ var kf = Math.min(420 / firmaCab.width, 170 / firmaCab.height); ctx.drawImage(firmaCab, M, y + 36, firmaCab.width * kf, firmaCab.height * kf); ctx.strokeStyle = '#D5E0D8'; ctx.lineWidth = 2; ctx.strokeRect(M, y + 36, firmaCab.width * kf, firmaCab.height * kf); }
-          else { ctx.fillStyle = '#B3261E'; ctx.font = '400 22px ' + FUENTE; ctx.fillText('Sin firma', M, y + 70); }
+          else { ctx.fillStyle = '#B3261E'; ctx.font = '400 22px ' + FUENTE; ctx.fillText(sinFirma(cab[cFir.k]), M, y + 70); }
         }
         y += 36 + 180;
       }
@@ -1678,11 +1685,26 @@ function documentoWa(info){
         if(pintar) ctx.fillStyle = '#1B1B1B';
         ren.forEach(function(s){ if(pintar) ctx.fillText(s, M, y); y += s ? 34 : 14; });
       }
+      /* Fotos dentro del documento (solo al descargar), de a dos por fila */
+      if(info.fotosDoc && info.fotosDoc.length){
+        y += 30; cortes.push(y);
+        if(pintar){ ctx.fillStyle = '#1C5636'; ctx.font = '700 28px ' + FUENTE; ctx.fillText('Evidencia fotográfica (' + info.fotosDoc.length + ')', M, y + 24); }
+        y += 50;
+        var aF = (W - 2 * M - 30) / 2, hF = 420;
+        info.fotosDoc.forEach(function(x, i){
+          var px = M + (i % 2) * (aF + 30);
+          if(pintar){
+            if(x.img){ var kp = Math.min(aF / x.img.width, hF / x.img.height); ctx.drawImage(x.img, px, y, x.img.width * kp, x.img.height * kp); }
+            ctx.fillStyle = '#5F6B63'; ctx.font = '400 19px ' + FUENTE; ctx.fillText(String(x.pie || '').slice(0, 55), px, y + hF + 26);
+          }
+          if(i % 2 || i === info.fotosDoc.length - 1){ y += hF + 46; cortes.push(y); }
+        });
+      }
       /* Pie */
       y += 40;
       if(pintar){
         ctx.fillStyle = '#5F6B63'; ctx.font = '400 21px ' + FUENTE;
-        ctx.fillText('Registró: ' + (sesionUsuario ? sesionUsuario.nombre : '—') + '   ·   Generado ' + fechaTxt(hoyISO()) + ' ' + ahoraHora(), M, y);
+        ctx.fillText((info.descarga && info.descarga.origen === 'Migrado' ? 'Migrado de registros anteriores' : 'Registró: ' + (info.descarga ? info.descarga.quien || info.descarga.usuario || '—' : sesionUsuario ? sesionUsuario.nombre : '—')) + '   ·   Generado ' + fechaTxt(hoyISO()) + ' ' + ahoraHora(), M, y);
         if(info.fotos.length) ctx.fillText('Evidencia fotográfica: ' + info.fotos.length + ' foto(s), enviadas aparte.', M, y + 30);
       }
       return y + 70;
@@ -1692,7 +1714,7 @@ function documentoWa(info){
     ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, cv.height);
     dibujar(true); cv._cortes = cortes; cv._saltos = saltos;
     var pdf = canvasAPdf(cv);
-    return new File([pdf], f.cod + (info.n ? ' N' + info.n : '') + ' ' + f.nombre.replace(/[\\/:*?"<>|]/g, '') + '.pdf', { type: 'application/pdf' });
+    return new File([pdf], f.cod + (info.n ? ' N' + info.n : '') + ' ' + f.nombre.replace(/[\\/:*?"<>|]/g, '') + (info.descarga && cab.fecha ? ' ' + cab.fecha : '') + '.pdf', { type: 'application/pdf' });
   }).catch(function(){ return null; });
 }
 /* PDF tamaño carta hecho a mano (sin librerías): cada página es una
@@ -1854,6 +1876,7 @@ function enviar(f){
    código del SGA, cabecera en casillas y la lista en tabla. Se imprime
    en carta tal como se ve. */
 var ICO_IMP = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px;margin-right:6px"><path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M6 14h12v7H6z"/></svg>';
+var ICO_BAJAR = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px;margin-right:6px"><path d="M12 3v12M7 11l5 5 5-5M5 21h14"/></svg>';
 var FRANJA = '<svg viewBox="0 0 150 1056" preserveAspectRatio="none" aria-hidden="true"><defs><pattern id="pfPatron" width="46" height="46" patternUnits="userSpaceOnUse">' +
   '<g fill="none" stroke="#fff" stroke-width="1.3" opacity=".45"><path d="M10 18c0-6 6-10 12-10 0 7-5 12-12 10z"/><path d="M10 18l8-6"/><circle cx="34" cy="34" r="5"/><path d="M31 34h6M34 31v6"/></g></pattern></defs>' +
   '<path d="M0 0H71C60 90 100 170 96 300C92 420 55 470 60 600C65 720 104 790 99 900C96 960 82 1010 86 1056H0Z" fill="#7fbf7a"/>' +
@@ -1931,12 +1954,44 @@ function hojaRegistro(f, r){
   }
   return h + pie;
 }
+/* Descarga del registro en PDF: trae las firmas y las fotos (de a cuatro)
+   y arma el mismo documento de WhatsApp. Si algo no carga no se descarga:
+   un PDF sin una firma que sí existe sería un soporte errado. */
+function descargarPdf(f, r, boton){
+  var cabD = Object.assign({}, r.cab), linD = r.lin.map(function(l){ return Object.assign({}, l); }), fotosD = [], tareas = [], hechas = 0, rotulo = boton.innerHTML;
+  f.cab.forEach(function(c){
+    if(c.t === 'firma' && cabD[c.k] === 'si') tareas.push(function(){ return pedir('firma', { no: 0, campo: c.k }).then(function(d){ cabD[c.k] = d; }); });
+  });
+  linD.forEach(function(l){ if(l.firma === 'si') tareas.push(function(){ return pedir('firma', { no: Number(l.no) }).then(function(d){ l.firma = d; }); }); });
+  (r.fotos || []).forEach(function(u, i){ tareas.push(function(){ return pedir('foto', { i: i }).then(function(d){ return cargarImg(d); }).then(function(im){ fotosD[i] = { img: im, pie: u }; }); }); });
+  function pedir(accion, x){
+    return apiPost(accion, Object.assign({ formato: f.cod, id: r.id }, x)).then(function(j){
+      if(!j || !j.ok) throw new Error((j && j.error) || 'No se pudo cargar una firma o foto.');
+      hechas++; boton.textContent = 'Preparando ' + hechas + ' de ' + tareas.length + '…';
+      return j.data;
+    });
+  }
+  function turno(){ var t = cola.shift(); return t ? t().then(turno) : Promise.resolve(); }
+  var cola = tareas.slice();
+  boton.disabled = true; boton.textContent = 'Preparando PDF…';
+  Promise.all([turno(), turno(), turno(), turno()]).then(function(){
+    return documentoWa({ f: f, n: r.cab.n || null, cab: cabD, lin: linD, fotos: [], descarga: r, fotosDoc: fotosD });
+  }).then(function(arch){
+    if(!arch) throw new Error('No se pudo armar el PDF.');
+    var a = document.createElement('a'), u = URL.createObjectURL(arch);
+    a.href = u; a.download = arch.name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function(){ URL.revokeObjectURL(u); }, 60000);
+    aviso('PDF descargado.');
+  }).catch(function(e){
+    aviso(/fetch|network/i.test(e.message) ? 'Sin conexión: no se pudo descargar.' : e.message);
+  }).finally(function(){ boton.disabled = false; boton.innerHTML = rotulo; });
+}
 function vistaDetalle(f, id){
   var r = (R[f.cod] || []).filter(function(x){ return x.id === id; })[0];
   cab(f.nombre, f.cod, '#/f/' + f.cod);
   if(!r){ $('vista').innerHTML = '<div class="vacio">Ese registro no está (puede haber sido anulado).</div>'; return; }
   var h = hojaRegistro(f, r) +
-    '<div class="acc-hoja"><button class="btn" onclick="window.print()">' + ICO_IMP + 'Imprimir</button>' +
+    '<div class="acc-hoja"><button class="btn" onclick="window.print()">' + ICO_IMP + 'Imprimir</button><button class="btn" id="bajarPdf">' + ICO_BAJAR + 'Descargar PDF</button>' +
     (f.doc ? botonesArch(f.doc) : '') + '</div>';
 
   /* Los campos que se completan después (respuesta de una PQRS). */
@@ -1950,6 +2005,7 @@ function vistaDetalle(f, id){
   var puede = sesionUsuario && puedeGuardar() && (sesionUsuario.esAdmin || sesionUsuario.usuario === r.usuario);
   if(puede) h += '<div class="caja" id="caja-anular"><button class="btn peligro ancho" id="abrirAnular">Anular registro</button></div>';
   $('vista').innerHTML = h;
+  $('bajarPdf').addEventListener('click', function(){ descargarPdf(f, r, this); });
   (r.fotos || []).reduce(function(p, u, i){
     return p.then(function(){
       return apiPost('foto', { formato: f.cod, id: r.id, i: i }).then(function(j){
