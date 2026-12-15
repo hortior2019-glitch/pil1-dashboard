@@ -7776,6 +7776,7 @@ a.act-sinfoto{color:#1c5636;border-style:solid;border-color:#1c5636}
     </div>
     <div class="visor-marca-mf" id="visorMarcaMF" style="display:none" aria-hidden="true"><span id="visorMarcaMFTexto"></span></div>
     <div id="visorError" style="display:none"></div>
+    <div id="visorCargando" style="display:none;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:#fff;font:600 14px var(--sans);pointer-events:none">Cargando foto…</div>
     <button class="visor-nav der" id="visorSig" title="Siguiente (→)">›</button>
   </div>
   <div class="visor-ia" id="visorIA" style="display:none"></div>
@@ -43603,6 +43604,17 @@ async function cargar(){
    todavía sin guardar conservan lo que escribió la persona.
    completo=true: la lista recibida es la hoja entera (se agregan las filas
    viejas que faltaban). */
+/* Al entrar filas nuevas, la posición de cada viaje en la lista cambia. Los
+   botones ya pintados (bandeja IA, panel, errores) guardan esa posición en
+   data-idx: sin esto, la foto que abrían era la de OTRO registro mientras
+   llegaba el historial. Se corrigen aquí, por el viaje y no por el número. */
+function reubicarIndices(antes){
+  const nuevo = new Map(S.filas.map((f, i) => [f, i]));
+  document.querySelectorAll('#panel-auditoria [data-idx]').forEach(el => {
+    const i = nuevo.get(antes[+el.dataset.idx]);
+    if(i !== undefined) el.dataset.idx = i; else el.dataset.idx = -1;
+  });
+}
 /* 'pedidaEn' es el momento en que se PIDIÓ esta lectura. Lo que se haya
    tocado después es más nuevo que la respuesta y no se pisa. */
 function fusionarFilas(nuevas, completo, pedidaEn){
@@ -43647,7 +43659,9 @@ function fusionarFilas(nuevas, completo, pedidaEn){
      (salvo que tengan cambios pendientes); si es parcial, se conservan. */
   actuales.forEach(f => { if(!completo || (f._p && Object.keys(f._p).length)) lista.push(f); });
   lista.sort((a, b) => a.r - b.r);
+  const antes = S.filas;
   S.filas = lista;
+  reubicarIndices(antes);
   detectarDuplicados();
   if(desfase) aviso('La hoja cambió de orden (se insertaron o borraron filas) y hay cambios sin guardar. Guarde y vuelva a Cargar antes de seguir editando.', true);
 }
@@ -44519,7 +44533,15 @@ _audDocOn('keydown', ev=>{
   if(['INPUT','TEXTAREA','SELECT'].indexOf(ev.target.tagName) > -1) return;  // dentro de un campo mandan los atajos del navegador
   // Trabajando en el panel: la grilla no recibe teclas. Escape sí, para
   // poder cerrar lo que haya abierto.
-  if(focoEnPanel && ev.key !== 'Escape') return;
+  if(focoEnPanel && ev.key !== 'Escape' && !S.bandejaIA) return;
+  /* Con la bandeja IA encima, las teclas son del viaje que se revisa, no de
+     la grilla de atrás: Ctrl+G abría la foto de la celda que quedó
+     seleccionada allá, que es otro registro. */
+  if(S.bandejaIA){
+    if((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'g'){ ev.preventDefault(); abrirFotoBandejaIA(); }
+    else if(ev.key === 'Escape' && !VISOR.abierto){ ev.preventDefault(); cerrarBandejaIA(); }
+    return;
+  }
 
   if(ev.ctrlKey || ev.metaKey){
     const k = ev.key.toLowerCase();
@@ -45396,7 +45418,12 @@ function cerrarVisor(){
   VISOR.abierto = false;
   ajustarZoomVisor();
   $('veloVisor').classList.remove('abierto');
-  $('visorImg').src = '';
+  /* Se quita la dirección del todo: con src='' el navegador daba un error
+     y volvía a cargar la foto recién cerrada, que se veía un momento al
+     abrir el registro siguiente. */
+  $('visorImg').removeAttribute('src');
+  delete $('visorImg').dataset.fuente;
+  delete $('visorImg').dataset.alterna;
   $('visorFrame').src = '';
 }
 
@@ -45458,6 +45485,10 @@ function pintarVisor(){
     frame.style.display = 'none'; frame.src = '';
     err.style.display = 'none';
     img.style.transform = '';
+    /* El navegador deja a la vista la foto ANTERIOR hasta que baja la nueva:
+       se esconde para no mostrar la de otro registro con este título. */
+    img.style.visibility = 'hidden';
+    $('visorCargando').style.display = '';
     img.src = fuente;
   }
   /* El giro se aplica cuando la imagen ya tiene tamaño: si todavía está
@@ -45480,10 +45511,17 @@ function girarVisor(){
   if(S.bandejaIA) pintarBandejaIA();   // la bandeja muestra la misma foto
 }
 
+/* Solo se muestra cuando lo que cargó es la foto pedida. */
+$('visorImg').addEventListener('load', ()=>{
+  const img = $('visorImg');
+  if(!img.complete || img.currentSrc !== img.src) return;
+  img.style.visibility = '';
+  $('visorCargando').style.display = 'none';
+});
 // si la miniatura de Drive no carga, se intenta el visor de Drive incrustado
 $('visorImg').addEventListener('error', ()=>{
   const f = VISOR.fotos[VISOR.i];
-  if(!f) return;
+  if(!f || !VISOR.abierto) return;
   /* Primero la segunda dirección de Drive (la misma que usa la bandeja IA):
      es una imagen, así que se puede girar. El visor incrustado de Drive
      queda de último recurso. Antes se iba directo a ese visor y el giro
@@ -45495,6 +45533,7 @@ $('visorImg').addEventListener('error', ()=>{
     return;
   }
   $('visorImg').style.display = 'none';
+  $('visorCargando').style.display = 'none';
   if(f.id){
     const frame = $('visorFrame');
     frame.style.display = '';
@@ -47222,6 +47261,14 @@ function cerrarBandejaIA(){
   S.bjCola = [];
   render(); mostrarDetalle(); pintarAvisoAlDia();
 }
+/* Ctrl+G en la bandeja: la foto que se está viendo, del viaje en revisión. */
+function abrirFotoBandejaIA(){
+  const f = (S.bjCola || [])[S.bjPos];
+  const idx = f ? S.filas.indexOf(f) : -1;
+  if(idx < 0) return;
+  const caja = $('bjLista').querySelector('[data-bj-foto]');
+  abrirVisor(idx, caja ? +caja.dataset.bjFoto : 21);
+}
 function moverBandejaIA(paso){
   const n = (S.bjCola || []).length;
   if(!n) return;
@@ -48016,6 +48063,7 @@ $('bjCerrar').addEventListener('click', cerrarBandejaIA);
 $('bandejaIA').addEventListener('keydown', ev => {
   ev.stopPropagation();   // la grilla de atrás no recibe teclas
   if(ev.key === 'Escape' && !VISOR.abierto){ ev.preventDefault(); cerrarBandejaIA(); }
+  else if((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'g'){ ev.preventDefault(); abrirFotoBandejaIA(); }
   else if(ev.altKey && ev.key === 'ArrowRight'){ ev.preventDefault(); moverBandejaIA(1); }
   else if(ev.altKey && ev.key === 'ArrowLeft'){ ev.preventDefault(); moverBandejaIA(-1); }
   else if(ev.key === 'Enter' && ev.target.matches('.bj-valor')){ ev.preventDefault(); accionBandejaIA(ev.target.closest('.bj-campo').querySelector('[data-bj-reemplazar]')); }
