@@ -2599,8 +2599,7 @@ td .preop-fotos{margin-top:0;gap:4px;flex-wrap:nowrap}
 #panel-cortes .cob-f-sinFactura{fill:#b8860b}
 #panel-cortes .cob-f-porCortar{fill:#cfcac0}
 #panel-cortes .cob-f-vencido{fill:var(--red)}
-#panel-cortes .cob-f-sinMarca{fill:#b5484a}
-#panel-cortes .cob-f-marcaHuerfana{fill:#d98c8c}
+#panel-cortes .cob-f-tarde{fill:#b5484a}
 #panel-cortes .cc-pastel-ley{list-style:none;margin:0;padding:0;flex:1;min-width:200px;display:flex;flex-direction:column;gap:7px}
 #panel-cortes .cc-pastel-ley li{display:grid;grid-template-columns:12px minmax(0,1fr) auto 42px;gap:8px;align-items:center;font-size:14px;color:var(--ink)}
 #panel-cortes .cc-pastel-ley i{width:12px;height:12px;border-radius:3px}
@@ -2684,8 +2683,7 @@ td .preop-fotos{margin-top:0;gap:4px;flex-wrap:nowrap}
 #panel-cortes .cob-d-sinFactura{stroke:#b8860b}
 #panel-cortes .cob-d-porCortar{stroke:#cfcac0}
 #panel-cortes .cob-d-vencido{stroke:var(--red)}
-#panel-cortes .cob-d-sinMarca{stroke:#b5484a}
-#panel-cortes .cob-d-marcaHuerfana{stroke:#d98c8c}
+#panel-cortes .cob-d-tarde{stroke:#b5484a}
 #panel-cortes .cob-dona-c{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
 #panel-cortes .cob-dona-c b{font-family:'Libre Baskerville',serif;font-size:32px;font-weight:700;color:var(--navy);line-height:1}
 #panel-cortes .cob-dona-c span{font-size:13px;color:var(--ink-m);margin-top:4px}
@@ -2782,8 +2780,7 @@ td .preop-fotos{margin-top:0;gap:4px;flex-wrap:nowrap}
 .cob-s-sinFactura{background:#b8860b}
 .cob-s-porCortar{background:#cfcac0}
 .cob-s-vencido{background:var(--red)}
-.cob-s-sinMarca{background:#b5484a}
-.cob-s-marcaHuerfana{background:#d98c8c}
+.cob-s-tarde{background:#b5484a}
 #panel-cortes .cob-sub{display:block;font-size:13px;color:var(--ink-m);margin-top:2px}
 #panel-cortes .cob-tabla{display:flex;flex-direction:column;border:1px solid var(--rule-l);border-radius:12px;background:var(--white)}
 #panel-cortes .cob-fila{position:relative;display:grid;grid-template-columns:minmax(220px,2.4fr) repeat(5,minmax(64px,.8fr)) 150px;gap:10px;align-items:center;padding:10px 14px 12px;border-top:1px solid var(--rule-l)}
@@ -26519,6 +26516,40 @@ function aplicarMarcasCorteLocales() {
 }
 
 // Clave unica de un viaje para el marcado de cortes: TIQUETE|FECHA(yyyy-mm-dd)|PLACA
+/* Marca de corte que todavía vale: la de un informe que existe. Mientras los
+   informes no han cargado, se respeta la marca tal cual. */
+function _marcaCorteVigente(r) {
+  const marca = (r['INCLUIDO EN CORTE'] || '').toString().trim();
+  const m = marca.match(/^(.*?)\s·\s(\d{4}-\d{2}-\d{2})\sa\s(\d{4}-\d{2}-\d{2})$/);
+  if (!m || !_informesUltimaCarga || !(_informesGuardados || []).length) return marca;
+  return _informesGuardados.some(inf => {
+    const f = inf && _ccCompacto(inf.operacion) === _ccCompacto(m[1]) ? _parsePeriodoTexto(inf.periodo) : null;
+    return f && f.ini === m[2] && f.cie === m[3];
+  }) ? marca : '';
+}
+
+/* El servicio lee el tiquete 0 como vacío: se envían las dos formas de la
+   clave para que esos viajes también queden marcados. */
+function _clavesParaServicio(claves) {
+  return [...new Set(claves.concat(claves.filter(k => k.indexOf('0|') === 0).map(k => k.slice(1))))];
+}
+
+/* Quita la marca de un corte a los viajes que ya no están en él: se borró o
+   cambió de fechas. Un viaje con marca de otro corte no se toca. */
+function _liberarMarcasDeCorte(prov, ini, cie, conservar) {
+  const marcador = prov + ' · ' + ini + ' a ' + cie;
+  const claves = [];
+  (window.dataIngreso || []).forEach(r => {
+    const k = claveViajeCorte(r);
+    if ((r['INCLUIDO EN CORTE'] || '').toString().trim() !== marcador || (conservar && conservar.has(k))) return;
+    r['INCLUIDO EN CORTE'] = ''; _marcasCorteLocales[k] = ''; claves.push(k);
+  });
+  if (!claves.length || typeof INGRESO_API !== 'string' || INGRESO_API.indexOf('PEGAR') !== -1) return;
+  return fetch(INGRESO_API, { method:'POST', redirect:'follow', headers:{'Content-Type':'text/plain;charset=utf-8'},
+    body: JSON.stringify({ accion:'desmarcarCorte', claves: _clavesParaServicio([...new Set(claves)]) }) })
+    .catch(e => console.warn('No se pudo liberar las marcas del corte en el sheet:', e));
+}
+
 function claveViajeCorte(r) {
   const tiq = (r['NUMERO TIQUETE']||'').toString().trim().replace(/['"]/g,'');
   const placa = (r['PLACA']||'').toString().trim().toUpperCase().replace(/['"]/g,'');
@@ -26545,7 +26576,7 @@ function liberarMarcaViaje(clave) {
   generarCorte();
   if (typeof INGRESO_API === 'string' && INGRESO_API.indexOf('PEGAR') === -1) {
     fetch(INGRESO_API, { method:'POST', redirect:'follow', headers:{'Content-Type':'text/plain;charset=utf-8'},
-      body: JSON.stringify({ accion:'desmarcarCorte', claves:[clave] }) }).catch(e => console.warn('No se pudo liberar la marca en el sheet:', e));
+      body: JSON.stringify({ accion:'desmarcarCorte', claves:_clavesParaServicio([clave]) }) }).catch(e => console.warn('No se pudo liberar la marca en el sheet:', e));
   }
 }
 
@@ -26741,7 +26772,7 @@ async function rellenarMarcasCortesAnteriores() {
     claves.forEach(k => { _marcasCorteLocales[k] = marcador; });
     try {
       const res = await fetch(INGRESO_API, { method:'POST', redirect:'follow', headers:{'Content-Type':'text/plain;charset=utf-8'},
-        body: JSON.stringify({ accion:'marcarCorte', marcador: marcador, claves: claves }) });
+        body: JSON.stringify({ accion:'marcarCorte', marcador: marcador, claves: _clavesParaServicio(claves) }) });
       const d = await res.json();
       totalFilas += (d && d.filas) || 0;
     } catch(e) { fallidos++; console.warn('Backfill fallo en', marcador, e); }
@@ -26763,7 +26794,7 @@ function marcarViajesEnCorte() {
   regs.forEach(r => { r['INCLUIDO EN CORTE'] = marcador; });
   claves.forEach(k => { _marcasCorteLocales[k] = marcador; });
   fetch(INGRESO_API, { method:'POST', redirect:'follow', headers:{'Content-Type':'text/plain;charset=utf-8'},
-    body: JSON.stringify({ accion:'marcarCorte', marcador: marcador, claves: claves }) })
+    body: JSON.stringify({ accion:'marcarCorte', marcador: marcador, claves: _clavesParaServicio(claves) }) })
     .then(r => r.json())
     .then(d => console.log('Viajes marcados como incluidos en corte:', d && d.filas))
     .catch(e => console.warn('No se pudo marcar los viajes del corte en el sheet:', e));
@@ -27061,7 +27092,7 @@ function alertaFilaCorte(c, r) {
 // para "ya usado en otro corte", igual que se ve en pantalla.
 function infoAlertaFilaCorte(c, r) {
   if (!c) return { texto:'', tipo:'' };
-  const marca = (r['INCLUIDO EN CORTE'] || '').toString().trim();
+  const marca = _marcaCorteVigente(r);
   const yaUsado = !!(marca && marca !== c.marcadorCorteActual);
   const duplicado = !!(c.dupSet && c.dupSet.has(r));
   const avisos = [];
@@ -27499,6 +27530,20 @@ function _ccOcurrencias() {
     });
     if (mejor) { usados.add(mejor.id); o.inf = mejor; }
   });
+  /* Corte parcial cuyos días ya están dentro de otro corte guardado de la
+     misma operación (ej. definidos 11, 21 y 30, y se hizo uno del 1 al 30):
+     no se espera aparte. */
+  const _opIgual = n => _ccCompacto(_ccOperacion(n) || n);
+  const cubiertos = (_informesGuardados || []).map(inf => {
+    const f = inf && inf.operacion && String(inf.id || '').indexOf('__') !== 0 ? _parsePeriodoTexto(inf.periodo) : null;
+    return f && { k: _opIgual(inf.operacion), ini: f.ini, cie: f.cie };
+  }).filter(Boolean);
+  for (let i = lista.length - 1; i >= 0; i--) {
+    const o = lista[i];
+    if (o.inf) continue;
+    const k = _opIgual(o.op), a = _cobYmd(o.ini), z = _cobYmd(o.cie);
+    if (cubiertos.some(c => c.k === k && c.ini <= a && c.cie >= z)) lista.splice(i, 1);
+  }
   lista.forEach(o => {
     o.facReal = _ccNumFacturas(o.inf);
     o.estado = o.inf ? (o.inf.esFavoritoSinInforme ? 'generado' : o.facReal >= Math.max(1, o.facEsp) ? 'factura' : 'guardado')
@@ -27630,7 +27675,7 @@ function renderCalendarioCortes() {
    informe que ya no existe). */
 let _ccAnimMes = '';
 let _ccFiltro = '';
-const _CC_SIN_CORTE = ['vencido', 'porCortar', 'marcaHuerfana'];
+const _CC_SIN_CORTE = ['vencido', 'porCortar'];
 function _ccServiciosPorDia() {
   const dias = {};
   _cobClasificar().viajes.forEach(v => {
@@ -27970,13 +28015,13 @@ function _ccRenderIndicadores(ocs, animar) {
   /* SERVICIOS SIN CORTE GUARDADO contra los servicios reales del mes (viajes
      de Ingreso por fecha de disposición). Sin corte = por cortar, vencido o
      con marca de un informe que ya no existe. */
-  const sinCorte = cob.porCortar + cob.vencido + cob.marcaHuerfana;
+  const sinCorte = cob.porCortar + cob.vencido;
   const conCorte = cob.n - sinCorte;
-  const vencSC = cob.vencido + cob.marcaHuerfana;
+  const vencSC = cob.vencido;
   const pctW = v => (cob.n > 0 ? (v / cob.n * 100).toFixed(2) : 0) + '%';
   const kServ = '<div class="cc-kpi cc-kpi-serv' + (!sinViajes && vencSC ? ' cc-kpi-alerta' : '') + '" data-tip="' + _ccEsc(
       'Servicios de ' + mesTxt + '|Reales (Ingreso): ' + cob.n + '|Con corte guardado: ' + conCorte + '|Sin corte guardado: ' + sinCorte +
-      '|· Por cortar: ' + cob.porCortar + '|· Vencidos sin corte: ' + cob.vencido + '|· Marca sin informe: ' + cob.marcaHuerfana) + '">' +
+      '|· Por cortar: ' + cob.porCortar + '|· Vencidos sin corte: ' + cob.vencido) + '">' +
     '<div class="cc-meta-izq"><span class="cc-kpi-cab"><span class="cc-kpi-lbl">Servicios con corte generado</span>' + _ccIco('serv') + '</span>' +
       '<span class="cc-meta-pct"><b' + (sinViajes || !cob.n ? '' : ' data-cuenta="' + Math.floor(conCorte / cob.n * 100) + '"') + '>' + (sinViajes || !cob.n ? '—' : Math.floor(conCorte / cob.n * 100)) + '</b>' + (sinViajes || !cob.n ? '' : '%') + '</span>' +
       '<span class="cc-serv-vs"><b>' + (sinViajes ? '—' : conCorte.toLocaleString('es-CO')) + '</b> de <b>' + (sinViajes ? '—' : cob.n.toLocaleString('es-CO')) + '</b> servicios de ' + mesTxt + '</span></div>' +
@@ -28014,9 +28059,9 @@ function _ccRenderIndicadores(ocs, animar) {
       barra(facReal, facEsp, faltanV ? 'cc-b-ojo' : ''), !cargando && faltanV ? 'cc-kpi-mal' : '',
       'Facturas adjuntas|Esperadas según Definir cortes: ' + facEsp + '|De cortes ya vencidos: ' + facEspV + ' · faltan ' + faltanV) +
     kVal +
-    kpi('Viajes con falla', f(cob.fallas, sinViajes || cargando), 'sin corte o sin marca', '',
+    kpi('Viajes con falla', f(cob.fallas, sinViajes || cargando), 'sin corte o llegaron después', '',
       !sinViajes && !cargando && cob.fallas ? 'cc-kpi-mal' : '',
-      'Viajes con falla|Sin corte vencidos: ' + cob.vencido + '|En corte sin marca: ' + cob.sinMarca + '|Marca sin informe: ' + cob.marcaHuerfana);
+      'Viajes con falla|Sin corte vencidos: ' + cob.vencido + '|Llegaron después del corte: ' + cob.tarde);
   if (animar) _ccContar(kp);
   const grEntra = !!animar;
 
@@ -28069,7 +28114,7 @@ function _ccRenderIndicadores(ocs, animar) {
   const g2 = '<section class="cc-g"><div class="cc-g-cab"><h4>Viajes de ' + mesTxt + ' por estado</h4><span class="cc-g-ley">' + (sinViajes ? '—' : cob.n.toLocaleString('es-CO') + ' viajes') + '</span></div>' +
     (sinViajes ? '<div class="cc-g-vacio">Cargando los viajes de Ingreso…</div>' :
     '<div class="cc-pastel-fila">' + _cobPastel(cob, 170, pct) +
-    '<ul class="cc-pastel-ley">' + _COB_ORDEN.slice().reverse().map(e =>
+    '<ul class="cc-pastel-ley">' + _COB_ORDEN.filter(e => e !== 'tarde' || cob[e]).reverse().map(e =>
       '<li class="' + (cob[e] ? '' : 'cc-pastel-cero') + '" data-tip="' + _ccEsc(_COB_EST[e].txt + '|' + cob[e] + ' viajes · ' + pct(cob[e], cob.n)) + '">' +
         '<i class="cob-s-' + e + '"></i><span>' + _COB_EST[e].txt + '</span>' +
         '<b class="' + (_COB_FALLA.indexOf(e) !== -1 && cob[e] ? 'cc-g-mal' : '') + '">' + cob[e].toLocaleString('es-CO') + '</b><em>' + (cob.n ? pct(cob[e], cob.n) : '—') + '</em></li>').join('') + '</ul></div>' +
@@ -28509,25 +28554,25 @@ function renderDetalleDiaCalendario() {
    Cada viaje queda en un solo estado:
      facturado      la marca lleva a un informe con factura
      sinFactura     la marca lleva a un informe sin factura
-     marcaHuerfana  tiene marca, pero ningún informe guardado tiene ese
-                    periodo (se borró, se cambió el rango o no guardó)
-     sinMarca       cae dentro del periodo de un corte guardado de su
-                    operación y no quedó marcado (excluido, llegó tarde o
-                    falló el marcado)
+     tarde          se registró después de guardar el corte de esos días:
+                    el informe se hizo con menos viajes de los que hay hoy
      vencido        sin corte y ya pasó su día de corte (sin día fijo: el
                     fin de su mes)
+   La marca ayuda, pero manda el informe guardado: si un viaje está en sus
+   días y el informe contó todos los viajes, está en el corte aunque la
+   marca no se haya escrito. Y una marca de un informe que ya no existe no
+   vale: el viaje vuelve a quedar sin corte.
      porCortar      sin corte, su día de corte no ha llegado
    Solo lectura: no escribe nada en ninguna hoja. */
 const _COB_EST = {
   vencido:       { txt: 'Sin corte, vencido',      cls: 'vencido' },
-  sinMarca:      { txt: 'En corte sin marca',      cls: 'vencido' },
-  marcaHuerfana: { txt: 'Marca sin informe',       cls: 'vencido' },
+  tarde:         { txt: 'Llegó después del corte', cls: 'vencido' },
   sinFactura:    { txt: 'En corte sin factura',    cls: 'guardado' },
   porCortar:     { txt: 'Por cortar',              cls: 'programado' },
   facturado:     { txt: 'Facturado',               cls: 'factura' }
 };
-const _COB_ORDEN = ['vencido', 'sinMarca', 'marcaHuerfana', 'sinFactura', 'porCortar', 'facturado'];
-const _COB_FALLA = ['vencido', 'sinMarca', 'marcaHuerfana'];
+const _COB_ORDEN = ['vencido', 'tarde', 'sinFactura', 'porCortar', 'facturado'];
+const _COB_FALLA = ['vencido', 'tarde'];
 let _cobCache = { clave: '', ref: null, viajes: [], sinFecha: 0 };
 const _cobAbiertos = new Set();
 
@@ -28558,7 +28603,7 @@ function _cobClasificar() {
   const data = window.dataIngreso || [];
   const infs = (_informesGuardados || []).filter(i => i && String(i.id || '').indexOf('__') !== 0);
   const hoy = new Date(); hoy.setHours(0, 0, 0, 0);
-  const clave = [data.length, infs.length, infs.filter(_ccTieneFactura).length, JSON.stringify(CORTES_BASE || []),
+  const clave = [data.length, infs.map(i => i.id + i.periodo + i.viajes).join(), infs.filter(_ccTieneFactura).length, JSON.stringify(CORTES_BASE || []),
     _ccOps.length, _cobYmd(hoy), Object.keys(_marcasCorteLocales || {}).join(',').length].join('|');
   if (_cobCache.clave === clave && _cobCache.ref === data) return _cobCache;
 
@@ -28585,18 +28630,24 @@ function _cobClasificar() {
     const op = opDe[prov];
     const k = _ccCompacto(prov);
     const marca = (r['INCLUIDO EN CORTE'] || '').toString().trim();
-    let estado, inf = null, limite = null;
+    let estado = '', inf = null, limite = null;
     if (marca) {
       const m = marca.match(/^(.*?)\s·\s(\d{4}-\d{2}-\d{2})\sa\s(\d{4}-\d{2}-\d{2})$/);
       const lista = m ? porPeriodo[_ccCompacto(m[1]) + '|' + m[2] + '|' + m[3]] : null;
       if (lista && lista.length) {
         inf = lista.find(_ccTieneFactura) || lista[0];
         estado = _ccTieneFactura(inf) ? 'facturado' : 'sinFactura';
-      } else estado = 'marcaHuerfana';
-    } else {
-      const rg = (rangos[k] || []).find(x => ymd >= x.ini && ymd <= x.cie);
-      if (rg) { estado = 'sinMarca'; inf = rg.inf; }
-      else {
+      }
+    }
+    const rgs = (rangos[k] || []).filter(x => ymd >= x.ini && ymd <= x.cie);
+    rgs.forEach(x => { x.hay = (x.hay || 0) + 1; });
+    if (!estado) {
+      if (rgs.length) {
+        const rg = rgs.find(x => _ccTieneFactura(x.inf)) || rgs[0];
+        inf = rg.inf;
+        estado = _ccTieneFactura(inf) ? 'facturado' : 'sinFactura';
+        (rg.sueltos = rg.sueltos || []).push(viajes.length);
+      } else {
         const dias = diasPorOp[op ? _ccCompacto(op) : k];
         limite = dias ? _cobProximoCorte(dias, d) : new Date(d.getFullYear(), d.getMonth() + 1, 0);
         estado = (limite && limite < hoy) ? 'vencido' : 'porCortar';
@@ -28604,6 +28655,14 @@ function _cobClasificar() {
     }
     viajes.push({ r, prov, op, d, ymd, mes: d.getMonth(), anio: d.getFullYear(), estado, inf, marca, limite, kg: pesoNetoAjustado(r) || 0 });
   });
+  /* Si hoy hay más viajes en esos días que los que contó el informe, los
+     últimos en registrarse (al final de la hoja) quedaron por fuera. */
+  Object.values(rangos).forEach(l => l.forEach(x => {
+    if (!x.sueltos) return;
+    const contados = l.filter(y => y.ini === x.ini && y.cie === x.cie).reduce((s, y) => s + (parseInt(y.inf.viajes, 10) || 0), 0);
+    const faltan = x.hay - contados;
+    if (faltan > 0) x.sueltos.slice(-faltan).forEach(n => { viajes[n].estado = 'tarde'; });
+  }));
   _cobCache = { clave, ref: data, viajes, sinFecha };
   return _cobCache;
 }
@@ -28644,9 +28703,8 @@ function _cobAccion(g, puede) {
   if (!puede) return '';
   const id = inf => String(inf.id).replace(/['"\\<>]/g, '');
   if (g.t.vencido) return '<button type="button" class="cc-btn" onclick="_cobCortar(\'' + g.key + '\')">Cortar ' + g.t.vencido + '</button>';
-  const sm = g.viajes.find(v => v.estado === 'sinMarca');
-  if (sm) return '<button type="button" class="cc-btn" onclick="_ccAbrirInforme(\'' + id(sm.inf) + '\')" title="Abre el corte guardado: al guardarlo otra vez, estos viajes quedan marcados">Revisar corte</button>';
-  if (g.t.marcaHuerfana) return '<button type="button" class="cc-btn cc-btn-sec" onclick="_cobAbrir(\'' + g.key + '\')">Ver ' + g.t.marcaHuerfana + '</button>';
+  const sm = g.viajes.find(v => v.estado === 'tarde');
+  if (sm) return '<button type="button" class="cc-btn" onclick="_ccAbrirInforme(\'' + id(sm.inf) + '\')" title="Abre el corte guardado: al guardarlo otra vez, estos viajes quedan incluidos">Revisar corte</button>';
   const sf = g.viajes.find(v => v.estado === 'sinFactura');
   if (sf) return '<button type="button" class="cc-btn cc-btn-sec" onclick="_ccAbrirInforme(\'' + id(sf.inf) + '\')">Adjuntar factura</button>';
   if (g.t.porCortar) return '<span class="cc-chip">Próximo corte</span>';
@@ -28662,7 +28720,8 @@ function _cobDetalle(g) {
     pend.slice(0, MAX).map(v => {
       const e = _COB_EST[v.estado];
       let corte = '—';
-      if (v.marca) corte = v.marca;
+      if (v.marca && v.estado !== 'vencido' && v.estado !== 'porCortar') corte = v.marca;
+      else if (v.marca) corte = 'Su corte ya no existe: ' + v.marca;
       else if (v.inf) corte = (v.inf.nombreCorte || '') + ' · ' + (v.inf.periodo || '');
       else if (v.limite) corte = (v.estado === 'vencido' ? 'Debió cortarse el ' : 'Corte del ') + _cobFechaCorta(v.limite);
       return '<div class="cob-vj" role="row"><span>' + _cobFechaCorta(v.d) + '</span><span>' + _ccEsc(v.r['NUMERO TIQUETE'] || '—') + '</span>' +
@@ -28725,10 +28784,10 @@ function _cobPastel(t, tam, pct) {
    gravedad, con el porcentaje con corte en el centro. */
 function _cobDona(t, tam) {
   const r = 42, C = 2 * Math.PI * r;
-  const sinCorte = t.porCortar + t.vencido + t.marcaHuerfana;
+  const sinCorte = t.porCortar + t.vencido;
   const pct = t.n ? Math.floor((t.n - sinCorte) / t.n * 100) : 0;
   let off = 0;
-  const segs = t.n ? ['facturado', 'sinFactura', 'sinMarca', 'marcaHuerfana', 'vencido', 'porCortar'].filter(e => t[e]).map(e => {
+  const segs = t.n ? ['facturado', 'sinFactura', 'tarde', 'vencido', 'porCortar'].filter(e => t[e]).map(e => {
     const len = t[e] / t.n * C, hueco = len > 3 ? 1.5 : 0;
     const c = '<circle cx="50" cy="50" r="' + r + '" class="cob-d-' + e + '" stroke-dasharray="' + (len - hueco).toFixed(2) + ' ' + C.toFixed(2) + '" stroke-dashoffset="' + (-off).toFixed(2) + '"><title>' + _COB_EST[e].txt + ': ' + t[e] + '</title></circle>';
     off += len; return c;
@@ -28747,7 +28806,7 @@ function _cobPanel(g, tot, mesTxt, diasPorOp, puede) {
   const color = g ? getClientColor(g.op || g.nombre) : 'var(--navy)';
   const dias = g && g.op && diasPorOp[_ccCompacto(g.op)];
   const sub = g ? (dias ? 'Corta los días ' + dias.join(', ') : 'Sin día fijo de corte') : 'Viajes de ' + mesTxt + ' por fecha de disposición';
-  const ley = ['facturado', 'sinFactura', 'sinMarca', 'marcaHuerfana', 'vencido', 'porCortar'].filter(e => t[e]).map(e =>
+  const ley = ['facturado', 'sinFactura', 'tarde', 'vencido', 'porCortar'].filter(e => t[e]).map(e =>
     '<li><i class="cob-s-' + e + '"></i><span>' + _COB_EST[e].txt + '</span><b>' + t[e].toLocaleString('es-CO') + '</b><em>' + Math.round(t[e] / t.n * 100) + '%</em></li>').join('');
   const tile = (et, v, cls) => '<div class="cob-tile' + (cls ? ' ' + cls : '') + '"><span>' + et + '</span><b>' + v + '</b></div>';
   return '<aside class="cob-panel" id="cob-panel" aria-live="polite">' +
@@ -28816,7 +28875,7 @@ function _rzPendientes() {
   const hoy = new Date(); hoy.setHours(0, 0, 0, 0);
   const g = {};
   _cobClasificar().viajes.forEach(v => {
-    if (v.estado !== 'vencido' || !v.limite) return;
+    if (v.estado !== 'vencido' || !v.limite || v.marca) return;   // con marca: tuvo corte; no cuenta para el plazo
     const key = _ccCompacto(v.op || v.prov);
     const id = key + '|' + v.anio + '|' + v.mes;
     const x = g[id] || (g[id] = { id, key, mes: v.mes, anio: v.anio, nombre: v.op || nombreProveedorInforme(v.prov) || v.prov, limite: v.limite, n: 0 });
@@ -29869,7 +29928,7 @@ function generarCorte() {
   const _exclSig = prov + '|' + ini + '|' + cie;
   if (window._corteExclSig !== _exclSig) { window._corteExclSig = _exclSig; window._corteExcluidos = new Set(); }
   const conflictosCorte = registros.filter(r => {
-    const m = (r['INCLUIDO EN CORTE']||'').toString().trim();
+    const m = _marcaCorteVigente(r);
     return m && m !== marcadorCorteActual;
   });
   const _numAntesExcl = registros.length;
@@ -30147,7 +30206,7 @@ function generarCorte() {
       const esEspecial = resaltarFestivos && esDomingoOFestivo(fechaYMDdeRegistro(r));
       // ¿Este viaje ya esta marcado como usado en OTRO corte? → resaltar la fila en rojo suave
       const _marcaOtroCorte = (() => {
-        const m = (r['INCLUIDO EN CORTE']||'').toString().trim();
+        const m = _marcaCorteVigente(r);
         return (m && m !== marcadorCorteActual) ? m : '';
       })();
       // ¿Esta placa tiene una alerta puntual registrada? → marca por registro
@@ -30413,12 +30472,7 @@ function renderInformeCorte() {
      sin nombre del mismo proveedor (agosto salía con las de septiembre). */
   const _opLow = (c.prov||'').trim().toLowerCase();
   const _nomLow = (nombreSugerido||'').trim().toLowerCase();
-  const infGuardado = (_informesGuardados||[]).find(inf =>
-      _nomLow && (inf.nombreCorte||'').trim().toLowerCase() === _nomLow &&
-      (inf.operacion||'').trim().toLowerCase() === _opLow) ||
-    (_informesGuardados||[]).find(inf =>
-      (inf.operacion||'').trim().toLowerCase() === _opLow &&
-      (inf.periodo||'').trim().toLowerCase() === periodo.trim().toLowerCase());
+  const infGuardado = _informeDeEsteCorte(_opLow, periodo, _nomLow);
   _informeFacturas = [];
   if (infGuardado && infGuardado.facturasJson) {
     try {
@@ -30671,10 +30725,22 @@ function _buscarInformeExistente(operacion, periodo, nombreCorte) {
   return _informesGuardados.find(inf => {
     const opInf = (inf.operacion||'').trim().toLowerCase();
     // Sin nombre no hay match por nombre: "" contra "" juntaba cortes distintos del mismo proveedor
-    const matchNombre = !!nomLow && (inf.nombreCorte||'').trim().toLowerCase() === nomLow && opInf === opLow;
+    const matchNombre = !!nomLow && String(inf.nombreCorte||'').trim().toLowerCase() === nomLow && opInf === opLow;
     const matchPeriodo = !!perLow && opInf === opLow && (inf.periodo||'').trim().toLowerCase() === perLow;
     return matchNombre || matchPeriodo;
   }) || null;
+}
+
+/* El informe guardado de ESTE corte: el de su periodo exacto o, si se le
+   corrigieron las fechas, el de su nombre siempre que los días se crucen.
+   Mismo nombre con otros días es otro corte: antes se sobrescribía y el
+   anterior se perdía. */
+function _informeDeEsteCorte(operacion, periodo, nombreCorte) {
+  const porPeriodo = _buscarInformeExistente(operacion, periodo, '');
+  if (porPeriodo) return porPeriodo;
+  const porNombre = _buscarInformeExistente(operacion, '', nombreCorte);
+  const a = porNombre && _parsePeriodoTexto(porNombre.periodo), b = _parsePeriodoTexto(periodo);
+  return porNombre && (!a || !b || (a.ini <= b.cie && a.cie >= b.ini)) ? porNombre : null;
 }
 
 function guardarInformeCorte() {
@@ -30727,7 +30793,14 @@ function guardarInformeCorte() {
 
   // Buscar si este corte YA tiene un informe guardado (por nombre+operación u operación+periodo)
   // para actualizar esa misma fila en vez de crear una nueva (evita duplicados).
-  const existente = _buscarInformeExistente(c.prov, periodoStr, nombreCorteVal);
+  const existente = _informeDeEsteCorte(c.prov, periodoStr, nombreCorteVal);
+  /* El nombre es de otro corte: este lleva el suyo, para no pisar al anterior. */
+  if (!existente && _buscarInformeExistente(c.prov, '', nombreCorteVal)) {
+    nombreCorteVal = nombreProveedorInforme(c.prov) + ' · ' + periodoStr;
+    const nEl = document.getElementById('inf-nombre'); if (nEl) nEl.value = nombreCorteVal;
+    const fEl = document.getElementById('corte-fav-nombre'); if (fEl) fEl.value = nombreCorteVal;
+  }
+  const fechasAntes = existente && String(existente.periodo) !== periodoStr ? _parsePeriodoTexto(existente.periodo) : null;
   if (!existente && !_rzPermite(c.prov, c.ini, c.cie)) {
     if (estado) { estado.style.color = 'var(--red)'; estado.textContent = 'Venció el plazo de cortes atrasados: genera 1 de ellos antes de guardar cortes al día.'; }
     return;
@@ -30837,7 +30910,11 @@ function guardarInformeCorte() {
       _informeSucio = false;   // ya quedó guardado: lo de la hoja es lo vigente
       _corteMarcarGuardado();
       // Marcar los viajes de este corte como "incluidos en corte" (columna AF del sheet)
-      try { marcarViajesEnCorte(); } catch(eM) { console.warn('marcarViajesEnCorte:', eM); }
+      try {
+        /* Cambió de fechas: los viajes que quedaron por fuera vuelven a estar sin corte. */
+        if (fechasAntes) await _liberarMarcasDeCorte(c.prov, fechasAntes.ini, fechasAntes.cie, new Set(registros.map(claveViajeCorte)));
+        marcarViajesEnCorte();
+      } catch(eM) { console.warn('marcarViajesEnCorte:', eM); }
 
       // 3) Verificar que quedo realmente guardado releyendo del servidor
       if (estado) { estado.style.color = 'var(--ink-l)'; estado.textContent = 'Verificando...'; }
@@ -31928,13 +32005,17 @@ function eliminarTarjetaInforme(id) {
     }
     return;
   }
-  if (!confirm('¿Eliminar este informe del resumen de facturación?')) return;
+  if (!confirm('¿Eliminar este informe del resumen de facturación? Sus viajes vuelven a quedar sin corte.')) return;
+  const infBorrado = (_informesGuardados || []).find(i => String(i.id) === String(id));
   fetch(CORTES_FAV_API, {
     method:'POST', redirect:'follow', headers:{'Content-Type':'text/plain;charset=utf-8'},
     body: JSON.stringify({ accion:'eliminarInforme', id })
   })
     .then(r => r.json())
-    .then(() => { setTimeout(cargarInformesGuardados, 500); })
+    .then(d => {
+      const f = d && d.ok && infBorrado ? _parsePeriodoTexto(infBorrado.periodo) : null;
+      const queda = f && _informesGuardados.some(i => String(i.id) !== String(id) && i.periodo === infBorrado.periodo && _ccCompacto(i.operacion) === _ccCompacto(infBorrado.operacion));
+      if (f && !queda) _liberarMarcasDeCorte(infBorrado.operacion, f.ini, f.cie); setTimeout(cargarInformesGuardados, 500); })
     .catch(e => { console.warn(e); setTimeout(cargarInformesGuardados, 500); });
 }
 
@@ -32012,7 +32093,7 @@ function _corteInformeGuardado(c) {
   const f = s => { const d = new Date(s + 'T00:00:00'); return d.getDate() + ' ' + MESES[d.getMonth()] + ' ' + d.getFullYear(); };
   const periodo = f(c.ini) + ' — ' + f(c.cie);
   const nombre = ((document.getElementById('inf-nombre') || {}).value || '').trim();
-  const inf = _buscarInformeExistente(c.prov, periodo, nombre);
+  const inf = _informeDeEsteCorte(c.prov, periodo, nombre);
   return inf && String(inf.id || '').indexOf('__') !== 0 ? inf : null;
 }
 /* Devuelve '' si se puede descargar, o el motivo si no. */
