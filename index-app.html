@@ -4040,6 +4040,7 @@ td .preop-fotos{margin-top:0;gap:4px;flex-wrap:nowrap}
 @media (max-width:600px){#panel-auditoria #popFiltro.con-colores .filtro-cols{grid-template-columns:minmax(0,1fr)}}
 #panel-auditoria #popFiltro .orden{display:flex;gap:6px;margin-bottom:9px}
 #panel-auditoria #popFiltro .orden button{flex:1}
+#panel-auditoria #popFiltro .filtro-mas{font-size:11px;color:var(--tinta-suave);padding:6px 2px 0;}
 #panel-auditoria #popFiltro .corte-sel{
   font-size:9.5px;font-weight:700;letter-spacing:1px;text-transform:uppercase;
   color:var(--tinta-suave);padding:7px 2px 3px;margin-top:4px;
@@ -7555,6 +7556,7 @@ a.act-sinfoto{color:#1c5636;border-style:solid;border-color:#1c5636}
     <div class="filtro-bloque">
       <div class="filtro-cab"><b>Valores de la celda</b><button class="mini" id="filtroTodo">Todos</button><button class="mini" id="filtroNada">Ninguno</button></div>
       <div class="lista-val" id="filtroLista"></div>
+      <div class="filtro-mas" id="filtroMas" hidden></div>
     </div>
     <div class="filtro-bloque" id="filtroColBloque" style="display:none">
       <div class="filtro-cab"><b>Colores</b><button class="mini" id="colorTodo">Todos</button><button class="mini" id="colorNada">Ninguno</button></div>
@@ -12321,6 +12323,12 @@ html[data-ventas] body{background:
 #per-area-modal .ar-dp-d.on{background:#1c5636;border-color:#1c5636;color:#fff}
 #per-area-modal .ar-dp-otras{flex-basis:100%;font-size:11.5px;color:var(--ink-m);line-height:1.5;margin-top:3px}
 #per-area-modal .ar-dp-otras .choca{color:#9a5b00;font-weight:700}
+.rt-retirar{margin-top:14px;border:1px solid var(--rule);border-radius:10px;padding:10px 12px;background:#fff}
+.rt-retirar summary{cursor:pointer;font-weight:700;color:#9a5b00;font-size:14px;min-height:28px;display:flex;align-items:center}
+.rt-retirar select,.rt-retirar input{width:100%;min-height:40px;font-size:15px;margin-bottom:6px}
+#per-area-modal .ar-sale{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:0 0 9px 26px;font-size:12.5px;color:#9a5b00;font-weight:700}
+#per-area-modal .ar-sale input{width:auto;min-height:36px;padding:4px 8px;font-size:14px;margin:0}
+#per-area-modal .ar-sale small{flex-basis:100%;font-weight:400;color:var(--ink-m);font-size:11.5px}
 #per-area-modal .ar-lista small{color:var(--ink-l);font-size:11.5px}
 #per-area-modal .per-btns{display:flex;gap:10px;margin-top:20px}
 #per-area-modal .per-btns button{flex:1;padding:12px;font-size:11px;font-weight:700;letter-spacing:1px;text-transform:uppercase;border:none;cursor:pointer;font-family:'Source Sans 3',sans-serif}
@@ -44193,18 +44201,14 @@ function abrirFiltro(c, btn){
   const ordenados = hayFiltro
     ? vals.filter(v => activos.has(v)).concat(vals.filter(v => !activos.has(v)))
     : vals;
-  const nSel = hayFiltro ? vals.filter(v => activos.has(v)).length : 0;
-
-  $('filtroLista').innerHTML = ordenados.slice(0,1200).map((v,i)=>{
-    /* Una linea separa lo elegido del resto: sin ella, con muchos
-       marcados no se ve donde termina la seleccion. */
-    const corte = (hayFiltro && i === nSel && nSel > 0)
-      ? '<div class="corte-sel">Sin marcar</div>' : '';
-    return corte + `<label><input type="checkbox" value="${esc(v)}" ${(!activos || activos.has(v)) ? 'checked':''}>
-    <span class="txt">${v === '' ? '<i>(vacías)</i>' : esc(v)}</span>
-    <span style="margin-left:auto;color:var(--tinta-suave);font-size:11px">${cuenta.get(v)}</span></label>`;
-  }).join('');
+  /* Todos los valores quedan en memoria con su marca; la lista pinta hasta
+     1.200. Antes solo existían los 1.200 menores: los manifiestos nuevos
+     no aparecían al buscar y, al aplicar, el filtro los dejaba por fuera. */
+  S.filtroVals = ordenados;
+  S.filtroCuenta = cuenta;
+  S.filtroMarca = new Map(vals.map(v => [v, !activos || activos.has(v)]));
   $('filtroBusca').value = '';
+  pintarListaFiltro('');
 
   const r = btn.getBoundingClientRect();
   const anchoPop = pop.classList.contains('con-colores') ? Math.min(548, window.innerWidth - 16) : 280;
@@ -44220,11 +44224,36 @@ function abrirFiltro(c, btn){
   setTimeout(()=>$('filtroBusca').focus(), 30);
 }
 
+const TOPE_LISTA_FILTRO = 1200;
+function valoresFiltroQue(q){
+  return q ? S.filtroVals.filter(v => (v === '' ? '(vacías)' : v).toLowerCase().indexOf(q) > -1) : S.filtroVals;
+}
+function pintarListaFiltro(q){
+  const lista = valoresFiltroQue(q);
+  const marca = S.filtroMarca;
+  let cortado = false;
+  let html = lista.slice(0, TOPE_LISTA_FILTRO).map((v,i)=>{
+    /* Una linea separa lo elegido del resto: sin ella, con muchos
+       marcados no se ve donde termina la seleccion. */
+    let corte = '';
+    if(!cortado && i > 0 && marca.get(lista[i-1]) && !marca.get(v)){ cortado = true; corte = '<div class="corte-sel">Sin marcar</div>'; }
+    return corte + `<label><input type="checkbox" value="${esc(v)}" ${marca.get(v) ? 'checked':''}>
+    <span class="txt">${v === '' ? '<i>(vacías)</i>' : esc(v)}</span>
+    <span style="margin-left:auto;color:var(--tinta-suave);font-size:11px">${S.filtroCuenta.get(v)}</span></label>`;
+  }).join('');
+  $('filtroLista').innerHTML = html;
+  const mas = $('filtroMas'), sobran = lista.length - TOPE_LISTA_FILTRO;
+  mas.hidden = sobran <= 0;
+  mas.textContent = sobran > 0 ? sobran.toLocaleString('es-CO') + ' valores más: escriba en Buscar valor para verlos.' : '';
+}
+
 function aplicarFiltro(){
   const c = S.colFiltro;
-  const cajas = Array.from($('filtroLista').querySelectorAll('input'));
-  const marcados = cajas.filter(x=>x.checked).map(x=>x.value);
-  if(marcados.length === cajas.length) delete S.filtros[c];
+  /* Como en Excel: con algo escrito en Buscar valor, Aplicar deja solo lo
+     que coincide (escribir el N° de manifiesto y Aplicar ya filtra). */
+  const q = $('filtroBusca').value.trim().toLowerCase();
+  const marcados = valoresFiltroQue(q).filter(v => S.filtroMarca.get(v));
+  if(marcados.length === S.filtroVals.length) delete S.filtros[c];
   else S.filtros[c] = new Set(marcados);
   const colores = Array.from($('filtroColores').querySelectorAll('input'));
   const conColor = colores.filter(x=>x.checked).map(x=>x.value);
@@ -48319,24 +48348,22 @@ function _pintarCorte(cont, ultimoMarcado){
 
 $('filtroLista').addEventListener('change', (ev)=>{
   if(!ev.target.matches('input[type=checkbox]')) return;
+  if(S.filtroMarca) S.filtroMarca.set(ev.target.value, ev.target.checked);
   clearTimeout(tmpOrdenFiltro);
   tmpOrdenFiltro = setTimeout(reordenarListaFiltro, 400);
 });
 
-$('filtroBusca').addEventListener('input', ()=>{
-  const q = $('filtroBusca').value.toLowerCase();
-  $('filtroLista').querySelectorAll('label').forEach(l=>{
-    l.style.display = l.textContent.toLowerCase().indexOf(q) > -1 ? '' : 'none';
-  });
-});
-$('filtroTodo').addEventListener('click', ()=>{
-  $('filtroLista').querySelectorAll('label').forEach(l=>{ if(l.style.display !== 'none') l.querySelector('input').checked = true; });
-  clearTimeout(tmpOrdenFiltro); reordenarListaFiltro();
-});
-$('filtroNada').addEventListener('click', ()=>{
-  $('filtroLista').querySelectorAll('label').forEach(l=>{ if(l.style.display !== 'none') l.querySelector('input').checked = false; });
-  clearTimeout(tmpOrdenFiltro); reordenarListaFiltro();
-});
+/* El buscador mira TODOS los valores de la columna, no solo los pintados. */
+const qFiltro = () => $('filtroBusca').value.trim().toLowerCase();
+$('filtroBusca').addEventListener('input', ()=>{ pintarListaFiltro(qFiltro()); });
+/* Todos / Ninguno: a todo lo que coincide con la búsqueda, aunque no se vea. */
+function marcarFiltroTodos(si){
+  clearTimeout(tmpOrdenFiltro);
+  valoresFiltroQue(qFiltro()).forEach(v => S.filtroMarca.set(v, si));
+  pintarListaFiltro(qFiltro());
+}
+$('filtroTodo').addEventListener('click', ()=> marcarFiltroTodos(true));
+$('filtroNada').addEventListener('click', ()=> marcarFiltroTodos(false));
 $('colorTodo').addEventListener('click', ()=>{ $('filtroColores').querySelectorAll('input').forEach(x=>{ x.checked = true; }); });
 $('colorNada').addEventListener('click', ()=>{ $('filtroColores').querySelectorAll('input').forEach(x=>{ x.checked = false; }); });
 $('filtroAplicar').addEventListener('click', aplicarFiltro);
@@ -57165,12 +57192,68 @@ function abrirAjusteSemana(semana){
     '<div class="per-sub">Semana del ' + esc(fechaCorta(semana)) + ' al ' + esc(fechaCorta(sumarDias(semana, 6))) +
       '. Lo anterior a esta semana no se toca.</div>' +
     '<div id="rt-panel"></div>' +
+    htmlRetirar(a, semana) +
     '<div class="per-btns" style="margin-top:14px">' +
       '<button type="button" class="cancelar" id="aj-cerrar">Cerrar</button>' +
     '</div>';
   $p('per-mover-modal').classList.add('open');
   $p('aj-cerrar').onclick = function(){ salirEdicionTurnos(); };
   montarRotador(a, semana);
+  engancharRetirar(a, semana);
+}
+
+/* RETIRAR PERSONAL: la persona deja el área desde una fecha. Solo se
+   quitan SUS turnos desde ese día; los de los demás quedan como están. */
+function htmlRetirar(a, semana){
+  var gente = miembrosDe(a.nombre).map(function(m){
+    var p = window.personalPorClave && window.personalPorClave(m.persona);
+    return { clave: m.persona, nombre: (p && p.nombre) || m.nombre || m.persona };
+  }).sort(function(x, y){ return String(x.nombre).localeCompare(String(y.nombre), 'es'); });
+  if(!gente.length) return '';
+  var hoy = isoDe(new Date()), lunesHoy = lunesDe('');
+  var f = hoy >= semana && hoy <= sumarDias(semana, 6) ? hoy : (semana > hoy ? semana : hoy);
+  return '<details class="rt-retirar"><summary>Retirar personal del área</summary>' +
+    '<label for="rt-ret-quien">¿A quién?</label>' +
+    '<select id="rt-ret-quien"><option value="">— Elija la persona —</option>' +
+      gente.map(function(g){ return '<option value="' + esc(g.clave) + '">' + esc(g.nombre) + '</option>'; }).join('') +
+    '</select>' +
+    '<label for="rt-ret-desde">¿Desde qué fecha se retiró?</label>' +
+    '<input type="date" id="rt-ret-desde" min="' + esc(lunesHoy) + '" value="' + esc(f) + '">' +
+    '<div class="ayuda">Desde esa fecha se le quitan sus turnos en ' + esc(a.nombre) + '. Los de los demás no cambian.</div>' +
+    '<div class="per-error" id="rt-ret-error"></div>' +
+    '<div class="per-btns" style="margin-top:8px"><button type="button" class="guardar" id="rt-ret-ok">Retirar del área</button></div>' +
+  '</details>';
+}
+function engancharRetirar(a, semana){
+  var b = $p('rt-ret-ok');
+  if(!b) return;
+  b.onclick = function(){
+    var clave = $p('rt-ret-quien').value, desde = $p('rt-ret-desde').value, err = $p('rt-ret-error');
+    err.textContent = '';
+    if(!clave){ err.textContent = 'Elija a quién retirar.'; return; }
+    if(!desde){ err.textContent = 'Falta la fecha de retiro.'; return; }
+    if(desde < lunesDe('')){ err.textContent = 'La fecha no puede ser anterior a esta semana.'; return; }
+    var nom = $p('rt-ret-quien').selectedOptions[0].textContent;
+    if(!confirm('¿Retirar a ' + nom + ' de ' + a.nombre + ' desde el ' + fechaCorta(desde) + '?\nSe le quitan sus turnos desde ese día.')) return;
+    b.disabled = true; b.textContent = 'Retirando…';
+    pedir({ accion:'perRetirar', area: a.nombre, persona: clave, desde: desde, quien: quienSoy() })
+      .then(function(d){
+        P.areas = d.areas || P.areas;
+        P.miembros = d.miembros || P.miembros;
+        P.gente = d.personas || P.gente;
+        P.traslados = d.traslados || P.traslados || [];
+        P.turnos = {}; FRESCO = {};          /* lo guardado quedó viejo */
+        guardarLocal();
+        cerrarMover();
+        pintar();
+        verMes(a.nombre, MES_VIENDO || semana, true);
+        movAviso('<b>' + esc(nom) + '</b> retirado de ' + esc(a.nombre) + ' desde el ' + esc(fechaCorta(d.desde || desde)));
+      })
+      .catch(function(e){
+        err.textContent = e.message || 'No se pudo retirar.';
+        b.disabled = false; b.textContent = 'Retirar del área';
+      });
+  };
 }
 
 /* ══════════════════════════════════════════════════════════════════
@@ -60566,6 +60649,8 @@ function abrirArea(a, modificar){
   AREA_EDIT = a || null;
   AREA_FORM = {
     modificar: !!(a && modificar),
+    /* Quien estaba en el área al abrirla y se desmarca: desde qué día sale. */
+    salen: {},
     nombre: a ? a.nombre : '',
     modo: a ? a.modo : 'general',
     dias: a ? String(a.dias || '').split(',').filter(Boolean) : ['L','M','X','J','V'],
@@ -61886,7 +61971,11 @@ function pintarGenteArea(){
       '<label><input type="checkbox" value="' + esc(p.clave) + '"' + (marcada ? ' checked' : '') + '>' +
       caritaPersona(p) +
       '<span>' + esc(p.nombre) + (p.cargo ? ' <small>' + esc(p.cargo) + '</small>' : '') + '</span></label>' +
-      (marcada ? diasPersonaHtml(p.clave) : '') + '</div>';
+      (marcada ? diasPersonaHtml(p.clave) : '') +
+      (!marcada && AREA_FORM.salen[p.clave]
+        ? '<div class="ar-sale">Sale del área desde <input type="date" data-sale="' + esc(p.clave) + '" value="' +
+          esc(AREA_FORM.salen[p.clave]) + '"><small>Sus turnos desde ese día se quitan; los de los demás no cambian.</small></div>'
+        : '') + '</div>';
   }).join('') : '<div class="ayuda" style="padding:8px 0">Sin resultados.</div>';
 
   $p('ar-f-gente').querySelectorAll('input[type=checkbox]').forEach(function(c){
@@ -61894,9 +61983,16 @@ function pintarGenteArea(){
       var k = AREA_FORM.personas.indexOf(c.value);
       if(c.checked && k < 0) AREA_FORM.personas.push(c.value);
       if(!c.checked && k > -1){ AREA_FORM.personas.splice(k, 1); delete AREA_FORM.diasPersona[c.value]; }
+      /* Si estaba en el área, se pregunta desde cuándo sale (hoy por defecto). */
+      if(c.checked) delete AREA_FORM.salen[c.value];
+      else if(AREA_EDIT && miembrosDe(AREA_EDIT.nombre).some(function(m){ return m.persona === c.value; }))
+        AREA_FORM.salen[c.value] = AREA_FORM.salen[c.value] || isoDe(new Date());
       pintarGenteArea();
       pintarPropios();
     };
+  });
+  $p('ar-f-gente').querySelectorAll('[data-sale]').forEach(function(i){
+    i.onchange = function(){ if(i.value) AREA_FORM.salen[i.dataset.sale] = i.value; };
   });
   /* Los días de cada quien en esta área: tocar un día lo quita o lo pone. */
   $p('ar-f-gente').querySelectorAll('[data-dp]').forEach(function(b){
@@ -62236,7 +62332,14 @@ function guardarArea(){
                        porTurnos: !!AREA_FORM.almPorTurnos,
                        turnos: AREA_FORM.almPorTurnos ? AREA_FORM.almTurnos : [],
                        de: AREA_FORM.almPorTurnos ? AREA_FORM.almDe : {} },
-    personas: AREA_FORM.personas, diasPersona: diasPersona };
+    personas: AREA_FORM.personas, diasPersona: diasPersona,
+    salen: (function(){
+      var out = {};
+      Object.keys(AREA_FORM.salen || {}).forEach(function(c){
+        if(AREA_FORM.personas.indexOf(c) < 0 && AREA_FORM.salen[c]) out[c] = AREA_FORM.salen[c];
+      });
+      return out;
+    })(), quien: quienSoy() };
   if(FOTO_AREA) cuerpo.foto = FOTO_AREA;
   var nombre = AREA_FORM.nombre, modo = AREA_FORM.modo, cuantas = AREA_FORM.semanas;
   pedir(cuerpo).then(function(d){
