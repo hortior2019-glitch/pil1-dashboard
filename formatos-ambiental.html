@@ -1488,11 +1488,9 @@ function pintarSuma(f){
 var _pad = null, _padsCab = {};
 /* Nombre del sello: quien diligencia, o el que diga el campo firmante. */
 function quienFirma(c){ return c && c.firmante ? String(B.cab[c.firmante] || '').trim() : sesionUsuario && sesionUsuario.nombre; }
-/* Pasa a B.cab la firma recién hecha; devuelve las que no tienen GPS. */
+/* Pasa a B.cab la firma recién hecha. */
 function tomarFirmasCab(){
-  var sin = [];
-  for(var k in _padsCab){ var pd = _padsCab[k]; if(pd.sinGeo()) sin.push(k); else if(pd.nueva()) B.cab[k] = pd.png(quienFirma(pd.campo)); }
-  return sin;
+  for(var k in _padsCab){ var pd = _padsCab[k]; if(pd.nueva()) B.cab[k] = pd.png(quienFirma(pd.campo)); }
 }
 /* previa: la unidad de la línea anterior, al agregar varias seguidas. */
 function abrirLinea(f, i, previa){
@@ -1539,7 +1537,6 @@ function abrirLinea(f, i, previa){
     var o = {}, faltan = [];
     f.lin.forEach(function(c){
       if(c.t === 'firma'){
-        if(_pad && _pad.sinGeo()){ faltan.push('ubicación GPS de la firma (active el GPS)'); $('c-l-firma').classList.add('falta'); return; }
         o[c.k] = _pad && !_pad.vacio() ? _pad.png(($('l-nombre') || {}).value) : ''; if(c.req && !o[c.k]){ faltan.push('firma'); $('c-l-firma').classList.add('falta'); } return; }
       var e = $('l-' + c.k), eo = c.t === 'o' && $('c-l-' + c.k).querySelector('[aria-checked="true"]');
       o[c.k] = eo ? eo.dataset.v : e ? e.value.trim() : '';
@@ -1574,7 +1571,8 @@ function cerrarHoja(){
    densidad; se exporta a 600 px de ancho con fondo blanco. Al firmar se
    pide la ubicación: la imagen sale con un sello (fecha, hora, GPS y
    quién) pegado debajo del trazo, así la firma queda georreferenciada y
-   no se puede cambiar sin que se note. Sin GPS no se acepta la firma. */
+   no se puede cambiar sin que se note. Sin GPS la firma se acepta igual y
+   el sello dice que no hubo ubicación. */
 function geoFirma(){
   return new Promise(function(res){
     if(!navigator.geolocation) return res(null);
@@ -1585,7 +1583,7 @@ function geoFirma(){
 function padFirma(caja, previa){
   var cv = caja.querySelector('canvas'), ctx = cv.getContext('2d'), trazos = 0, nuevos = 0, dib = false, ult = null, geo = null, buscando = false;
   var est = caja.parentNode.querySelector('.firma-gps');
-  function pintarEst(){ if(est) est.innerHTML = geo ? ICO_PIN + ' ' + esc(geoTxt(geo)) : buscando ? 'Buscando ubicación GPS…' : '<span style="color:var(--alerta)">Sin ubicación. Active el GPS del teléfono y permita la ubicación.</span>'; }
+  function pintarEst(){ if(est) est.innerHTML = geo ? ICO_PIN + ' ' + esc(geoTxt(geo)) : buscando ? 'Buscando ubicación GPS…' : 'Sin ubicación GPS. Puede firmar y continuar.'; }
   function buscar(){ if(geo || buscando) return; buscando = true; pintarEst(); geoFirma().then(function(g){ buscando = false; if(g) geo = g; pintarEst(); }); }
   function medir(){
     var r = caja.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
@@ -1598,7 +1596,7 @@ function padFirma(caja, previa){
     var im = new Image();
     im.onload = function(){ var r = caja.getBoundingClientRect(); ctx.drawImage(im, 0, 0, r.width, r.height); trazos = 1; caja.classList.add('firmado'); };
     im.src = previa;
-    if(est) est.innerHTML = ICO_PIN + ' Firma con sello GPS. Para cambiarla, bórrela y firme de nuevo.';
+    if(est) est.innerHTML = ICO_PIN + ' Firma guardada. Para cambiarla, bórrela y firme de nuevo.';
   } else buscar();
   function pto(ev){ var r = cv.getBoundingClientRect(); return { x: ev.clientX - r.left, y: ev.clientY - r.top }; }
   cv.addEventListener('pointerdown', function(ev){
@@ -1615,13 +1613,11 @@ function padFirma(caja, previa){
   return {
     vacio: function(){ return trazos < 3; },
     nueva: function(){ return nuevos >= 3; },
-    sinGeo: function(){ return nuevos >= 3 && !geo; },
     alFirmar: function(fn){ _alFirmar = fn; },
     limpiar: function(){ var r = caja.getBoundingClientRect(); ctx.clearRect(0, 0, r.width, r.height); trazos = 0; nuevos = 0; previa = null; caja.classList.remove('firmado'); buscar(); },
     /* La firma ya sellada sale igual; una nueva lleva su sello. */
     png: function(quien){
       if(previa && !nuevos) return previa;
-      if(!geo) return '';
       var w = 600, hh = Math.round(600 * cv.height / cv.width), banda = 46, o = document.createElement('canvas');
       o.width = w; o.height = hh + banda; var c2 = o.getContext('2d');
       c2.fillStyle = '#fff'; c2.fillRect(0, 0, w, hh + banda); c2.drawImage(cv, 0, 0, w, hh);
@@ -1629,7 +1625,7 @@ function padFirma(caja, previa){
       c2.fillStyle = '#1C5636'; c2.font = '600 13px Arial,sans-serif';
       c2.fillText('Firmado ' + fechaHoraTxt(new Date()) + (quien ? ' · ' + String(quien).slice(0, 40) : ''), 8, hh + 18);
       c2.font = '400 13px Arial,sans-serif';
-      c2.fillText('GPS ' + geoTxt(geo) + ' · Horti Organic SGA', 8, hh + 37);
+      c2.fillText((geo ? 'GPS ' + geoTxt(geo) : 'Sin ubicación GPS') + ' · Horti Organic SGA', 8, hh + 37);
       return o.toDataURL('image/png');
     }
   };
@@ -2008,7 +2004,7 @@ function retroWa(info){
 function validar(f){
   var faltan = [];
   document.querySelectorAll('.campo.falta').forEach(function(x){ x.classList.remove('falta'); });
-  tomarFirmasCab().forEach(function(k){ faltan.push('ubicación GPS de la firma (active el GPS)'); var e = $('c-f-' + k); if(e) e.classList.add('falta'); });
+  tomarFirmasCab();
   f.cab.forEach(function(c){
     if(['fijo', 'cuenta', 'periodo', 'consec'].indexOf(c.t) >= 0) return;
     if(c.si && (B.cab[c.si.k] || '') !== c.si.v) return;
