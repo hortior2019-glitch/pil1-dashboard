@@ -62,9 +62,15 @@ html,body{margin:0}
    todo, fija y aclarada para que se lea encima. Mientras la foto no esté
    en el repositorio queda el color de fondo de siempre. Va en un elemento
    fijo y no con background-attachment, que el iPhone no respeta. */
-#fondo{position:fixed;inset:0;z-index:-1;background:var(--fondo)}
+#fondo{position:fixed;inset:60px 0 0;z-index:-1;background:#fff}
 #fondo::before{content:'';position:absolute;inset:0;background:url('https://raw.githubusercontent.com/hortior2019-glitch/pil1-dashboard/main/fondo-sst.png') center/cover no-repeat}
-#fondo::after{content:'';position:absolute;inset:0;background:linear-gradient(rgba(242,244,247,.58),rgba(242,244,247,.80))}
+#fondo::before{background-size:100% auto;background-position:center top}
+#fondo::after{display:none}
+/* Espacio para que el título «SST» y el logo de la imagen se vean limpios
+   arriba (la imagen va de ancho completo en celular y de alto completo en
+   pantallas anchas). */
+.esp-fondo{height:calc(35.2vw + 6px)}
+@media (min-width:700px){#fondo::before{background-size:auto 100%}.esp-fondo{height:calc(23.4vh - 18px)}}
 html{background:var(--fondo)}
 body{background:transparent;color:var(--tinta);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding-bottom:calc(84px + env(safe-area-inset-bottom))}
 button{font:inherit;color:inherit}
@@ -492,6 +498,10 @@ header .logo{width:60px;height:60px;margin:-6px 0 -6px -2px;filter:drop-shadow(0
 .lee li{margin-bottom:4px}
 .lee-tabla{margin-bottom:12px}
 .lee-ver{font-size:13px;color:var(--gris);margin:-6px 0 8px}
+.tabs-area{background:var(--tarjeta);border-color:var(--borde);border-radius:8px;margin:0 0 12px}
+.tabs-area button{font-size:14.5px;font-weight:600;border-radius:6px;min-height:44px}
+.tabs-area button[aria-selected="true"]{background:#1d1f20;color:#fff;box-shadow:none}
+.tab-n{font-weight:400;opacity:.75;margin-left:2px}
 /* ── SST · estilo "libro acromático" ──
    La estructura no lleva color: tinta, grises y un fondo gris azulado.
    El único tono (#1d5fbf) va en el dato principal: el avance de la lista
@@ -973,8 +983,23 @@ function kpisSst(){
     '<div class="' + (mal ? 'alerta' : 'cero') + '"><span>Aspectos por corregir</span><b>' + mal + '</b></div>' +
     '<div><span>Formatos</span><b>' + F.length + '</b></div></div>';
 }
+/* Dos pestañas, como en la carpeta: SST planta (lo que está suelto en
+   SST) y Mantenimiento vehículos (lo de la subcarpeta). */
+var _tabSst = sessionStorage.getItem('sst_tab') === 'mtto' ? 'mtto' : 'planta';
+var TAB_NOM = { planta: 'SST planta', mtto: 'Mantenimiento vehículos' };
+function tabDe(f){ return /^Mantenimiento/.test(f.area || '') ? 'mtto' : 'planta'; }
+function areaNom(f){ return f.area === 'Mantenimiento' ? 'Mantenimiento Vehículos' : (f.area || 'Seguridad y Salud en el Trabajo'); }
+function tabDoc(d){ return d.app ? tabDe(porCod(d.app) || {}) : (/^(Mantenimiento|Enlaces)/.test(d.tipo || '') ? 'mtto' : 'planta'); }
+function porCod(c){ for(var i = 0; i < F.length; i++) if(F[i].cod === c) return F[i]; return null; }
+function cambiarTab(t){ _tabSst = t; sessionStorage.setItem('sst_tab', t); ruta(); }
+function tabsInicio(){
+  return '<div class="tabs tabs-area" role="tablist">' + ['planta', 'mtto'].map(function(t){
+    var n = F.filter(function(f){ return tabDe(f) === t; }).length;
+    return '<button type="button" role="tab" aria-selected="' + (_tabSst === t) + '" onclick="cambiarTab(\'' + t + '\')">' + TAB_NOM[t] + ' <span class="tab-n">' + n + '</span></button>';
+  }).join('') + '</div>';
+}
 function vistaInicio(){
-  cab('Formatos SST', 'Seguridad y Salud en el Trabajo');
+  cab('Formatos SST', TAB_NOM[_tabSst]);
   if(!F.length && !_cargando && P && !P.crear && !P.todo && !P.dias3 && !P.ejemplo && !P.indic){
     $('vista').innerHTML = '<div class="portada"><span class="logo" role="img" aria-label="Horti Organic"></span><div><div class="emp">Horti Organic</div>' +
       '<div class="area">Seguridad y Salud en el Trabajo · Mantenimiento</div></div></div>' + lineaEstado() +
@@ -985,11 +1010,11 @@ function vistaInicio(){
     return;
   }
   if(!F.length) return vistaCargando();
-  var h = lineaEstado() + '<div class="fmts">';
+  var h = '<div class="esp-fondo"></div>' + lineaEstado() + tabsInicio() + '<div class="fmts">';
   var areaAct = null;
-  F.forEach(function(f){
+  F.filter(function(f){ return tabDe(f) === _tabSst; }).forEach(function(f){
     var rs = regs(f.cod), ult = rs[0], extra = '';
-    if((f.area || '') !== areaAct){ areaAct = f.area || ''; var nA = F.filter(function(x){ return (x.area || '') === areaAct; }).length; h += '</div><div class="grupo" data-area><span>' + esc(areaAct || 'Formatos') + ' · ' + nA + '</span></div><div class="fmts">'; }
+    if((f.area || '') !== areaAct){ areaAct = f.area || ''; var nA = F.filter(function(x){ return (x.area || '') === areaAct; }).length; h += '</div><div class="grupo" data-area><span>Formatos · ' + nA + '</span></div><div class="fmts">'; }
     if(f.abierta){
       var ab = rs.filter(function(r){ return esAbierta(f, r.cab[f.abierta.k]); }).length;
       if(ab) extra = '<span class="chip-al">' + ab + ' ' + esc(f.abierta.txt || f.abierta.v.toLowerCase()) + '</span>';
@@ -1000,7 +1025,7 @@ function vistaInicio(){
       '<div class="n' + (rs.length ? '' : ' cero') + '">' + (sinCargar(f.cod) ? '<span class="cargando-n">…</span>' : rs.length) + '</div></button>';
   });
   if(P.docs && D.length) h += '</div><div class="fmts">' + '<button class="fmt docs" data-q="documentos procedimiento inspecciones politicas manual objetivos mantenimiento enlaces" onclick="ir(\'#/docs\')">' + icoFmt('docs') + '<div class="cuerpo"><div class="cod">Documentos</div>' +
-    '<div class="nom">Procedimiento de inspecciones, documentos de mantenimiento y enlaces</div></div><div class="n">' + (D.length + F.filter(function(f){ return f.doc; }).length) + '</div></button>';
+    '<div class="nom">' + (_tabSst === 'mtto' ? 'Políticas, manual y documentos de mantenimiento; enlaces' : 'Procedimiento de inspecciones y listas citadas') + '</div></div><div class="n">' + todosDocs().length + '</div></button>';
   var tarjNotas = tarjetaNotas(), conFoco = document.activeElement && document.activeElement.id === 'buscaFmt';
   var busca = '<input class="buscar" id="buscaFmt" type="search" placeholder="Buscar formato o código" aria-label="Buscar formato" value="' + esc(_buscaFmt) + '">';
   h = h.replace('<div class="fmts"></div>', '');
@@ -1193,7 +1218,7 @@ function leerDoc(i){
 /* ── DOCUMENTOS ── lo que no se diligencia: se lee aquí o se abre en Drive. */
 var _buscaDoc = '';
 function vistaDocs(){
-  cab('Documentos', 'Seguridad y Salud en el Trabajo · Mantenimiento', '#/');
+  cab('Documentos', TAB_NOM[_tabSst], '#/');
   if(!F.length) return vistaCargando();
   $('vista').innerHTML = '<input class="buscar" id="buscar" type="search" placeholder="Buscar documento o código" value="' + esc(_buscaDoc) + '">' +
     '<div class="nota-docs">Toque Leer para verlo aquí. Los originales se abren en Drive; si no abre, pida permiso de lectura al dueño del archivo.</div><div id="lista"></div>';
@@ -1201,11 +1226,14 @@ function vistaDocs(){
   $('lista').addEventListener('click', function(ev){ var b = ev.target.closest('[data-leer]'); if(b) leerDoc(Number(b.dataset.leer)); });
   pintarDocs();
 }
-function pintarDocs(){
-  var q = _buscaDoc.trim().toLowerCase(), grupos = {}, orden = [];
+function todosDocs(){
   var todos = D.map(function(d, i){ return { cod: d.cod, nom: d.nom, ver: d.ver, tipo: d.tipo, arch: d.arch, leer: d.txt && d.txt.length ? i : null }; });
   porCodigo(F).forEach(function(f){ if(f.doc) todos.push({ cod: f.cod, nom: f.largo, tipo: 'Formatos (original impreso)', arch: f.doc, app: f.cod }); });
-  todos.forEach(function(d){
+  return todos.filter(function(d){ return tabDoc(d) === _tabSst; });
+}
+function pintarDocs(){
+  var q = _buscaDoc.trim().toLowerCase(), grupos = {}, orden = [];
+  todosDocs().forEach(function(d){
     if(q && (d.cod + ' ' + d.nom + ' ' + d.tipo).toLowerCase().indexOf(q) < 0) return;
     if(!grupos[d.tipo]){ grupos[d.tipo] = []; orden.push(d.tipo); }
     grupos[d.tipo].push(d);
@@ -1226,7 +1254,7 @@ function pintarDocs(){
 var MARCA = '<div class="marca"><span class="logo"></span>Horti Organic SAS CI BIC</div>';
 function encabezado(f){
   return '<div class="enc"><span class="logo" role="img" aria-label="Horti Organic"></span><div><div class="cod' + (f.cod.length > 11 ? ' largo' : '') + '">' + esc(f.cod) + '</div>' +
-    '<div class="nom">' + esc(f.largo) + '</div><div class="org">Horti Organic SAS CI BIC · ' + esc(f.area || 'Seguridad y Salud en el Trabajo') + '</div>' +
+    '<div class="nom">' + esc(f.largo) + '</div><div class="org">Horti Organic SAS CI BIC · ' + esc(areaNom(f)) + '</div>' +
     (f.doc ? botonesArch(f.doc) : '') + '</div></div>' +
     (f.objetivo ? '<div class="obj"><b>Objetivo</b>' + esc(f.objetivo) + '</div>' : '') +
     (f.frec ? '<div class="frec-enc"><b>Frecuencia</b> ' + esc(f.frec) + '</div>' : '') +
@@ -2363,7 +2391,7 @@ function hojaRegistro(f, r){
     '<table class="pf-codigo"><tr><th>Código</th><td>' + esc(f.cod) + '</td></tr>' +
     '<tr><th>Fecha</th><td>' + esc(fechaTxt(r.cab.fecha) || '—') + '</td></tr>' +
     (r.cab.n ? '<tr><th>N°</th><td>' + esc(r.cab.n) + '</td></tr>' : '') + (f.hoja2 ? '<tr><th>Página</th><td>' + pag + '</td></tr>' : '') + '</table></div>' +
-    '<h1 class="pf-tit">' + esc(f.largo) + '</h1><div class="pf-org">Horti Organic SAS CI BIC · ' + esc(f.area || 'Seguridad y Salud en el Trabajo') + '</div>'; }
+    '<h1 class="pf-tit">' + esc(f.largo) + '</h1><div class="pf-org">Horti Organic SAS CI BIC · ' + esc(areaNom(f)) + '</div>'; }
   var h = cabeza(1) +
     (f.objetivo ? '<p class="pf-obj"><b>Objetivo:</b> ' + esc(f.objetivo) + '</p>' : '');
 
