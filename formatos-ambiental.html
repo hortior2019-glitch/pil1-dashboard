@@ -631,11 +631,11 @@ function apiPost(accion, extra, ms){
 /* Lo último que llegó del servidor queda en el teléfono: la app abre al
    instante y se puede consultar sin señal. La definición de los formatos
    (campos, opciones, obligatorios) viene del servicio. */
-var F = [], R = {}, D = [], _cargado = null, _cargando = false, _errCarga = '', P = {}, _regsListos = false;
+var F = [], R = {}, D = [], PL = {}, _cargado = null, _cargando = false, _errCarga = '', P = {}, _regsListos = false;
 /* Las definiciones (rápidas) y los registros (pesados) se guardan por
    separado: si el historial no cabe en el teléfono, los formatos igual
    quedan y se puede crear sin esperar. */
-try { var _d = JSON.parse(localStorage.getItem('fa_defs') || 'null'); if(_d){ F = _d.formatos || []; D = _d.documentos || []; P = _d.p || {}; } } catch(e) {}
+try { var _d = JSON.parse(localStorage.getItem('fa_defs') || 'null'); if(_d){ F = _d.formatos || []; D = _d.documentos || []; P = _d.p || {}; PL = _d.pl || {}; } } catch(e) {}
 try { var _c = JSON.parse(localStorage.getItem('fa_cache') || 'null'); if(_c){ if(!F.length && _c.formatos){ F = _c.formatos; } R = _c.registros || {}; _cargado = _c.t || null; } } catch(e) {}
 
 /* 1) inicio: formatos y nivel, sin leer hojas → la app ya sirve para crear.
@@ -648,8 +648,8 @@ function cargar(){
   function ponDefs(j){
     var nueva = JSON.stringify(j.formatos || []) !== JSON.stringify(F);
     if(nueva) cambioDef = true;
-    F = j.formatos || []; D = j.documentos || []; P = j.p || {};
-    try { localStorage.setItem('fa_defs', JSON.stringify({ formatos: F, documentos: D, p: P })); } catch(e) {}
+    F = j.formatos || []; D = j.documentos || []; P = j.p || {}; if(j.plantillas) PL = j.plantillas;
+    guardarDefs();
     return nueva;
   }
   function repintar(){
@@ -674,6 +674,7 @@ function cargar(){
   }).catch(function(e){ if(e !== 'sesion') _errCarga = 'Sin conexión con el servidor.'; })
     .finally(function(){ _cargando = false; repintar(); });
 }
+function guardarDefs(){ try { localStorage.setItem('fa_defs', JSON.stringify({ formatos: F, documentos: D, p: P, pl: PL })); } catch(e) {} }
 function guardarCache(){
   try { localStorage.setItem('fa_cache', JSON.stringify({ registros: R, t: _cargado })); }
   catch(e){ try { localStorage.removeItem('fa_cache'); } catch(x) {} }
@@ -1353,7 +1354,8 @@ function vistaForm(f){
   if(f.cod === 'SGA-FR-009') h += '<div class="suma" id="suma"></div>';
   h += '</div>';
   if(f.lin) h += '<div class="caja" id="c-lineas"><h2>' + esc(f.linTitulo) + ' <span class="req" style="color:var(--alerta)">*</span></h2><div id="lineas"></div>' +
-    '<button type="button" class="btn ancho" id="addLinea">' + ICO_MAS.replace('width="20" height="20"', 'width="18" height="18" style="vertical-align:-3px;margin-right:4px"') + 'Agregar ' + esc(f.linNombre) + '</button></div>';
+    '<button type="button" class="btn ancho" id="addLinea">' + ICO_MAS.replace('width="20" height="20"', 'width="18" height="18" style="vertical-align:-3px;margin-right:4px"') + 'Agregar ' + esc(f.linNombre) + '</button>' +
+    (f.otro ? '<button type="button" class="btn ancho" id="usarPlant" style="margin-top:10px">Plantillas de mercado</button>' : '') + '</div>';
   /* Segunda hoja del formato: quién recibe, su firma y el texto fijo. */
   if(f.hoja2) h += '<div class="caja" id="c-hoja2"><h2>' + esc(f.hoja2.titulo) + '</h2>' +
     f.cab.filter(function(c){ return c.h2; }).map(function(c){ return htmlCampo(f, c, B.cab[c.k], 'f-', false); }).join('') +
@@ -1430,6 +1432,7 @@ function vistaForm(f){
     }
   });
   if($('addLinea')) $('addLinea').addEventListener('click', function(){ abrirLinea(f, -1); });
+  if($('usarPlant')) $('usarPlant').addEventListener('click', function(){ abrirPlantillas(f); });
   if($('descartar')) $('descartar').addEventListener('click', function(){
     if(!confirm('¿Descartar el borrador? Se pierde lo que había llenado.')) return;
     borrarBorrador(f.cod); vistaForm(f);
@@ -1559,6 +1562,48 @@ function abrirLinea(f, i, previa){
     $('c-lineas').querySelector('h2').scrollIntoView({ block: 'nearest' });
   }
   var primero = hoja.querySelector('input'); if(primero && i < 0) setTimeout(function(){ primero.focus(); }, 250);
+}
+/* ── PLANTILLAS ── listas fijas de productos que se cargan de un toque.
+   Las guarda el servidor para todos; crearlas o borrarlas pide "Crear
+   registros". Usar una agrega sus productos a los que ya hay. */
+function abrirPlantillas(f){
+  var l = PL[f.cod] || [], h = '<h3>Plantillas de mercado</h3>';
+  h += l.length ? l.map(function(p, i){
+    var s = p.lin.map(function(x){ return [x.cantidad, x.unidad, x[f.lin[0].k]].filter(Boolean).join(' '); }).join(' · ');
+    return '<div class="linea"><div class="cuerpo" data-usar="' + i + '" style="cursor:pointer"><div class="t">' + esc(p.n) + '</div><div class="s">' + esc(s) + '</div></div>' +
+      (P.crear ? '<button type="button" class="mini" data-borrar="' + i + '" aria-label="Borrar plantilla ' + esc(p.n) + '">' + ICO_X + '</button>' : '') + '</div>';
+  }).join('') : '<div class="s" style="color:var(--gris);font-size:14px;margin-bottom:10px">Aún no hay plantillas. Agregue los productos abajo y guárdelos aquí como plantilla.</div>';
+  if(P.crear && B.lin.length) h += '<div class="campo" style="margin-top:14px"><div class="et">Guardar los ' + B.lin.length + ' ' + esc(f.linNombre) + 's de este mercado como plantilla</div>' +
+    '<input id="plNombre" maxlength="60" placeholder="Nombre. Ej: Mercado básico" autocomplete="off"></div>' +
+    '<button type="button" class="btn ancho" id="plGuardar" style="margin-bottom:10px">Guardar plantilla</button>';
+  h += '<div class="errores" id="err-pl" role="alert"></div><button class="btn ancho" id="plCerrar">Cerrar</button>';
+  $('hoja').innerHTML = h; abrirHoja();
+  var hoja = $('hoja');
+  function error(t){ var e = $('err-pl'); e.textContent = t; e.classList.add('on'); }
+  function enviar(extra, btn){
+    if(btn) btn.disabled = true;
+    return apiPost('plantilla', Object.assign({ formato: f.cod }, extra), 30000).then(function(j){
+      if(!j || !j.ok) throw (j && j.error) || 'No se pudo guardar.';
+      PL = j.plantillas || {}; guardarDefs(); abrirPlantillas(f);
+    }).catch(function(e){ if(btn) btn.disabled = false; error(typeof e === 'string' ? e : 'Sin conexión con el servidor.'); });
+  }
+  $('plCerrar').addEventListener('click', cerrarHoja);
+  if($('plGuardar')) $('plGuardar').addEventListener('click', function(){
+    var n = $('plNombre').value.trim(); if(!n){ error('Escriba el nombre de la plantilla.'); $('plNombre').focus(); return; }
+    var ya = l.some(function(p){ return p.n.toLowerCase() === n.toLowerCase(); });
+    if(ya && !confirm('Ya hay una plantilla "' + n + '". ¿Reemplazarla?')) return;
+    enviar({ nombre: n, lin: B.lin }, this);
+  });
+  hoja.onclick = function(ev){
+    var b = ev.target.closest('[data-borrar]');
+    if(b){ var p = l[Number(b.dataset.borrar)]; if(confirm('¿Borrar la plantilla "' + p.n + '" para todos?')) enviar({ nombre: p.n, borrar: 1 }); return; }
+    var u = ev.target.closest('[data-usar]'); if(!u) return;
+    var pl = l[Number(u.dataset.usar)];
+    pl.lin.forEach(function(x){ B.lin.push(Object.assign({}, x)); });
+    cerrarHoja(); pintarLineas(f); guardarBorrador();
+    aviso(pl.lin.length + ' ' + f.linNombre + '(s) de "' + pl.n + '" agregados. Puede editarlos o quitarlos.');
+    $('c-lineas').querySelector('h2').scrollIntoView({ block: 'nearest' });
+  };
 }
 function abrirHoja(){ $('velo').classList.add('on'); $('hoja').classList.add('on'); }
 function cerrarHoja(){
