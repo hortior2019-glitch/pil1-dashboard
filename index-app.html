@@ -8555,6 +8555,16 @@ html[data-cartera="pagar"] body{background:#d5dcf1}
     }
   });
   window.creditosActivar = function(){ if (!D || Date.now() - (D._pedido || 0) > 10 * 60e3) pedir(false); else pintar(); };
+  window.creditosDatos = function(){ return D && D.ok ? D : null; };
+  window.creditosFilas = function(){
+    if (!D || !D.ok) return [];
+    return (D.cuentas || []).map(c => Object.assign({}, c, { _claseNom: (CLASES.find(x => x.k === c._clase) || {}).nom || '' }));
+  };
+  window.creditosPedir = async function(){
+    if (!D) await pedir(false);
+    for (let i = 0; cargando && i < 180; i++) await new Promise(r => setTimeout(r, 500));
+    return D;
+  };
 })();
 </script>
 
@@ -32217,6 +32227,57 @@ const VOZ_FUENTES = {
     }
   },
 
+  creditos: {
+    label:'Créditos · obligaciones financieras de World Office',
+    panel:'creditos',
+    desc:'creditos, credito, obligaciones financieras, deuda, deudas, bancos, banco, prestamos, prestamo, leasing, tarjetas de credito, sobregiro, rotativo, cuotas, cuota, desembolso, abonos, saldo de un credito, cuanto debemos, davivienda, bbva, occidente, colpatria, validacion de contabilidad, cuentas 2105 2110 2195',
+    obtener: () => {
+      const tab = document.querySelector('.nav-tab[data-panel="creditos"]');
+      if (!tab || tab.style.display === 'none') return [];
+      return vozArr(() => (typeof window.creditosFilas === 'function' ? window.creditosFilas() : []));
+    },
+    fecha:   r => (r && r._ultMov) || '',
+    cargar: async () => {
+      const tab = document.querySelector('.nav-tab[data-panel="creditos"]');
+      if (!tab || tab.style.display === 'none') return;
+      if (typeof window.creditosPedir === 'function') { try { await window.creditosPedir(); } catch(e){} }
+    },
+    resumen: (f) => {
+      try {
+        const L = f.obtener();
+        if (!L.length) return '=== Créditos ===\n(sin datos cargados o sin permiso para la pestaña Créditos)\n\n';
+        const D = window.creditosDatos() || {};
+        const P = n => (n < 0 ? '-$' : '$') + Math.round(Math.abs(n)).toLocaleString('es-CO');
+        const F = x => x ? String(x).slice(0, 10) : '—';
+        const est = c => c.validacion ? (c.validacion.estado === 'ok' ? 'Correcto' : 'Revisar') : 'Sin validar';
+        let t = '=== CRÉDITOS · obligaciones financieras (World Office, empresa ' + (D.empresa || 'HOR') + ') ===\n' +
+          'Actualizado: ' + (D.actualizado ? new Date(D.actualizado).toLocaleString('es-CO') : '—') + '\n' +
+          'CÓMO LEER: el saldo de cada cuenta es la suma de las partidas pendientes del estado de cuenta del tercero en World Office, no el saldo contable del auxiliar. ' +
+          'Los saldos están EN VALIDACIÓN con Contabilidad. Un saldo negativo significa signo contrario (una obligación no debería quedar en negativo) y debe confirmarse con el auxiliar. ' +
+          'No presentes estos saldos como la deuda real confirmada: dilo con esa salvedad.\n';
+        const tot = L.reduce((a, c) => a + c.saldo, 0);
+        t += 'Total neto: ' + P(tot) + ' en ' + L.length + ' cuentas · ' + L.filter(c => c.saldo < 0).length + ' con signo contrario.\n';
+        const grupo = k => { const m = {}; L.forEach(c => { const g = c[k]; m[g] = m[g] || { n:0, s:0 }; m[g].n++; m[g].s += c.saldo; }); return m; };
+        const gc = grupo('_claseNom'), gb = grupo('_banco');
+        t += 'Por clase: ' + Object.keys(gc).map(k => k + ' ' + P(gc[k].s) + ' (' + gc[k].n + ')').join(' · ') + '\n';
+        t += 'Por acreedor: ' + Object.keys(gb).sort((a, b) => Math.abs(gb[b].s) - Math.abs(gb[a].s)).map(k => k + ' ' + P(gb[k].s) + ' (' + gb[k].n + ')').join(' · ') + '\n';
+        t += 'Validación de Contabilidad: ' + L.filter(c => est(c) === 'Correcto').length + ' correctas · ' + L.filter(c => est(c) === 'Revisar').length + ' por revisar · ' + L.filter(c => est(c) === 'Sin validar').length + ' sin validar.\n\n';
+        t += 'CUENTAS (cuenta · nombre · clase · acreedor · saldo · movimientos · último movimiento · alertas · validación):\n';
+        L.slice().sort((a, b) => a.cuenta < b.cuenta ? -1 : 1).forEach(c => {
+          t += '- ' + c.cuenta + ' · ' + c.nombre + ' · ' + c._claseNom + ' · ' + c._banco + ' · ' + P(c.saldo) + ' · ' + c.movs.length + ' mov · ' + F(c._ultMov) +
+            (c._alertas && c._alertas.length ? ' · ' + c._alertas.join(', ') : '') + ' · ' + est(c) + (c.validacion && c.validacion.nota ? ' ("' + c.validacion.nota + '")' : '') + '\n';
+        });
+        t += '\nMOVIMIENTOS POR CUENTA (fecha · documento · concepto · tercero · valor; positivo = cargo/desembolso, negativo = abono/pago; si una cuenta tiene muchos, van los últimos 12):\n';
+        L.slice().sort((a, b) => a.cuenta < b.cuenta ? -1 : 1).forEach(c => {
+          const ms = c.movs.slice(-12);
+          t += c.cuenta + (c.movs.length > 12 ? ' (últimos 12 de ' + c.movs.length + ')' : '') + ':\n' +
+            ms.map(m => '  ' + F(m.f) + ' · ' + (m.d || '') + ' · ' + String(m.c || 'Sin concepto').trim() + ' · ' + (m.ter || '') + ' · ' + P(m.s)).join('\n') + '\n';
+        });
+        return t + '\n';
+      } catch(e){ return ''; }
+    }
+  },
+
   certificados: {
     label:'Certificados de disposición generados',
     panel:'certificado',
@@ -32802,7 +32863,8 @@ const VOZ_PANEL_FUENTE = {
   cortes:          ['ingreso'],
   operaciones:     ['ingreso'],
   auditoria:       ['operaciones'],
-  certificado:     ['certificados']
+  certificado:     ['certificados'],
+  creditos:        ['creditos']
 };
 
 const VOZ_DIACRITICOS = new RegExp('[\u0300-\u036f]', 'g');
