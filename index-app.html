@@ -11973,7 +11973,7 @@ html[data-ventas] body{background:
 
     <label>Archivo</label>
     <input type="file" id="pd-archivo" accept=".pdf,image/*,.doc,.docx,.xls,.xlsx" style="font-size:12px">
-    <div class="per-ayuda">Archivo PDF, imagen o documento de Office. Hasta 12 MB.</div>
+    <div class="per-ayuda">PDF, imagen o documento de Office, hasta 25 MB. Los PDF e imágenes de más de 12 MB se comprimen al subir.</div>
 
     <div class="per-error" id="pd-error"></div>
     <div class="per-btns">
@@ -52195,7 +52195,7 @@ function abrirDocumentos(persona){
   $p('pd-tit').textContent = 'Documentos de ' + persona.nombre;
   $p('pd-sub').textContent = 'Documentos de esta persona. Se almacenan en el Drive de la empresa, no en este equipo.';
   $p('pd-tipo').value = ''; $p('pd-vence').value = ''; $p('pd-archivo').value = '';
-  $p('pd-error').textContent = '';
+  $p('pd-error').style.color = ''; $p('pd-error').textContent = '';
   pintarDocumentos();
   $p('per-docs-modal').classList.add('open');
 }
@@ -52246,30 +52246,165 @@ function leerArchivo(file){
     fr.readAsDataURL(file);
   });
 }
+var DOC_COMODO = 12 * 1024 * 1024;
+var DOC_TOPE = 25 * 1024 * 1024;
+var DOC_ORIGINAL = 200 * 1024 * 1024;
+/* toDataURL y no toBlob: con el tablero animado, toBlob tardaba 7 s por hoja. */
+function docJpeg(lienzo, calidad){
+  return new Promise(function(listo, falla){
+    var t = lienzo.toDataURL('image/jpeg', calidad).split(',')[1];
+    if(!t) return falla(new Error('No se pudo comprimir.'));
+    var s = atob(t), u = new Uint8Array(s.length);
+    for(var i = 0; i < s.length; i++) u[i] = s.charCodeAt(i);
+    listo(new Blob([u], { type:'image/jpeg' }));
+  });
+}
+function docComprimirImagen(file){
+  return new Promise(function(listo, falla){
+    var url = URL.createObjectURL(file), img = new Image();
+    img.onerror = function(){ URL.revokeObjectURL(url); falla(new Error('No se pudo leer esa imagen.')); };
+    img.onload = function(){
+      var escala = Math.min(1, 3000 / Math.max(img.naturalWidth, img.naturalHeight));
+      var c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(img.naturalWidth * escala));
+      c.height = Math.max(1, Math.round(img.naturalHeight * escala));
+      var x = c.getContext('2d');
+      x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+      x.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      docJpeg(c, 0.82).then(listo, falla);
+    };
+    img.src = url;
+  });
+}
+var DOC_PDFJS = null;
+function docCargarPdf(){
+  if(window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+  if(DOC_PDFJS) return DOC_PDFJS;
+  var base = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+  DOC_PDFJS = new Promise(function(listo, falla){
+    var sc = document.createElement('script');
+    sc.src = base + 'pdf.min.js';
+    sc.onload = function(){
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc = base + 'pdf.worker.min.js';
+      listo(window.pdfjsLib);
+    };
+    sc.onerror = function(){ DOC_PDFJS = null; falla(new Error('No se pudo cargar el compresor.')); };
+    document.head.appendChild(sc);
+  });
+  return DOC_PDFJS;
+}
+/* Arma un PDF con una imagen JPEG por hoja, del mismo tamaño de la original. */
+function docArmarPdf(hojas){
+  var partes = [], donde = [], largo = 0;
+  var pon = function(x){ partes.push(x); largo += (typeof x === 'string') ? x.length : x.size; };
+  var objeto = function(n, texto){ donde[n] = largo; pon(n + ' 0 obj\n' + texto + '\nendobj\n'); };
+  pon('%PDF-1.4\n');
+  objeto(1, '<< /Type /Catalog /Pages 2 0 R >>');
+  objeto(2, '<< /Type /Pages /Count ' + hojas.length + ' /Kids [' +
+    hojas.map(function(h, i){ return (3 + i * 3) + ' 0 R'; }).join(' ') + '] >>');
+  hojas.forEach(function(h, i){
+    var n = 3 + i * 3, a = h.ancho.toFixed(2), b = h.alto.toFixed(2);
+    var dibujo = 'q ' + a + ' 0 0 ' + b + ' 0 0 cm /I Do Q';
+    objeto(n, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + a + ' ' + b + '] /Resources << /XObject << /I ' +
+      (n + 1) + ' 0 R >> >> /Contents ' + (n + 2) + ' 0 R >>');
+    donde[n + 1] = largo;
+    pon((n + 1) + ' 0 obj\n<< /Type /XObject /Subtype /Image /Width ' + h.px + ' /Height ' + h.py +
+      ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' + h.jpeg.size + ' >>\nstream\n');
+    pon(h.jpeg);
+    pon('\nendstream\nendobj\n');
+    objeto(n + 2, '<< /Length ' + dibujo.length + ' >>\nstream\n' + dibujo + '\nendstream');
+  });
+  var tabla = largo, total = 3 + hojas.length * 3;
+  var xref = 'xref\n0 ' + total + '\n0000000000 65535 f \n';
+  for(var k = 1; k < total; k++) xref += ('0000000000' + donde[k]).slice(-10) + ' 00000 n \n';
+  pon(xref + 'trailer\n<< /Size ' + total + ' /Root 1 0 R >>\nstartxref\n' + tabla + '\n%%EOF');
+  return new Blob(partes, { type:'application/pdf' });
+}
+async function docComprimirPdf(file, avisar){
+  var lib = await docCargarPdf();
+  var tarea = lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) });
+  var pdf = await tarea.promise;
+  var pasos = [[2000, 0.72], [1500, 0.6]], mejor = null;
+  try {
+    for(var p = 0; p < pasos.length; p++){
+      var hojas = [], c = document.createElement('canvas');
+      for(var i = 1; i <= pdf.numPages; i++){
+        avisar('Comprimiendo hoja ' + i + ' de ' + pdf.numPages + '…');
+        var hoja = await pdf.getPage(i);
+        var real = hoja.getViewport({ scale:1 });
+        var v = hoja.getViewport({ scale: pasos[p][0] / Math.max(real.width, real.height) });
+        c.width = Math.round(v.width); c.height = Math.round(v.height);
+        await hoja.render({ canvasContext: c.getContext('2d'), viewport: v, background:'#ffffff', intent:'print' }).promise;
+        hojas.push({ ancho: real.width, alto: real.height, px: c.width, py: c.height,
+                     jpeg: await docJpeg(c, pasos[p][1]) });
+        hoja.cleanup();
+      }
+      c.width = c.height = 0;
+      var hecho = docArmarPdf(hojas);
+      if(!mejor || hecho.size < mejor.size) mejor = hecho;
+      if(mejor.size <= DOC_COMODO) break;
+    }
+  } finally { tarea.destroy(); }
+  return mejor;
+}
+/* Devuelve lo que se va a subir: el original si es liviano o si no se pudo
+   bajar de peso, o la copia comprimida. */
+async function docPreparar(file, avisar){
+  var sale = { blob: file, nombre: file.name, comprimido: false };
+  if(file.size <= DOC_COMODO) return sale;
+  if(file.size > DOC_ORIGINAL) throw new Error('El archivo pesa ' + pesoCorto(file.size) + '. Divídalo en partes y súbalas por separado.');
+  var esPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+  var esImagen = /^image\//.test(file.type);
+  if(esPdf || esImagen){
+    avisar('Comprimiendo…');
+    var menor = null;
+    try { menor = esPdf ? await docComprimirPdf(file, avisar) : await docComprimirImagen(file); }
+    catch(e){ menor = null; }
+    if(menor && menor.size < file.size){
+      sale = { blob: menor, comprimido: true,
+               nombre: esPdf ? file.name : file.name.replace(/\.[^.]*$/, '') + '.jpg' };
+    }
+  }
+  if(sale.blob.size > DOC_TOPE){
+    throw new Error(sale.comprimido
+      ? 'Aun comprimido pesa ' + pesoCorto(sale.blob.size) + ' y el máximo son 25 MB. Divídalo en partes.'
+      : 'El archivo pesa ' + pesoCorto(file.size) + ' y no se pudo comprimir. El máximo son 25 MB.');
+  }
+  return sale;
+}
 function subirDocumento(){
   var err = $p('pd-error');
   if(!DOCS_DE){ return; }
   var file = ($p('pd-archivo').files || [])[0];
   if(!file){ err.textContent = 'Falta elegir el archivo.'; return; }
-  if(file.size > 12 * 1024 * 1024){
-    err.textContent = 'El archivo pesa ' + pesoCorto(file.size) + ': el tope son 12 MB.';
-    return;
-  }
   var btn = $p('pd-subir');
+  var clave = DOCS_DE.clave, tipo = $p('pd-tipo').value.trim() || 'Documento', vence = $p('pd-vence').value || '';
+  var listoPara = null;
   btn.disabled = true; btn.textContent = 'Subiendo…';
-  err.textContent = '';
-  leerArchivo(file).then(function(dataUrl){
-    return pedir({ accion:'perDocSubir', clave: DOCS_DE.clave,
-                   tipo: $p('pd-tipo').value.trim() || 'Documento',
-                   nombreArchivo: file.name, vence: $p('pd-vence').value || '',
-                   archivo: dataUrl });
+  err.style.color = ''; err.textContent = '';
+  docPreparar(file, function(t){ btn.textContent = t; }).then(function(x){
+    listoPara = x;
+    btn.textContent = 'Subiendo ' + pesoCorto(x.blob.size) + '…';
+    return leerArchivo(x.blob);
+  }).then(function(dataUrl){
+    return pedir({ accion:'perDocSubir', clave: clave, tipo: tipo,
+                   nombreArchivo: listoPara.nombre, vence: vence,
+                   archivo: dataUrl }, 300);
   }).then(function(d){
     P.documentos = d.documentos || P.documentos;
     guardarLocal();
-    $p('pd-archivo').value = ''; $p('pd-tipo').value = ''; $p('pd-vence').value = '';
+    if(DOCS_DE && DOCS_DE.clave === clave){
+      $p('pd-archivo').value = ''; $p('pd-tipo').value = ''; $p('pd-vence').value = '';
+      if(listoPara.comprimido){
+        err.style.color = '#1c5636';
+        err.textContent = 'Subido. Se comprimió de ' + pesoCorto(file.size) + ' a ' + pesoCorto(listoPara.blob.size) + '.';
+      }
+    }
     pintarDocumentos();
     pintar();
   }).catch(function(e){
+    err.style.color = '';
     err.textContent = e.message || 'No se pudo subir.';
   }).then(function(){
     btn.disabled = false; btn.textContent = 'Subir documento';
