@@ -36923,12 +36923,10 @@ function vozSupUsuario(){
 }
 function vozSupId(u){ return vozNorm(String(u.usuario)); }
 function vozSupVistos(u){ try { return JSON.parse(localStorage.getItem('hortiVozSupDia|' + vozSupId(u) + '|' + vozHoy())) || []; } catch(e){ return []; } }
-const VOZ_CADA_DIAS = 7;   
-function vozCadaTresDias(clave){
-  let ult = '';
-  try { ult = localStorage.getItem(clave) || ''; } catch(e){}
-  return !ult || ult === vozHoy() || vozDiasEntre(ult, vozHoy()) >= VOZ_CADA_DIAS;
-}
+/* El asistente presenta informes por su cuenta solo los lunes. Los demás
+   días quedan en la pestaña Informes, para quien quiera abrirlos. */
+function vozEsLunes(){ return new Date().getDay() === 1; }
+function vozCadaTresDias(){ return vozEsLunes(); }
 function vozCadaTresDiasMarcar(clave){ try { localStorage.setItem(clave, vozHoy()); } catch(e){} }
 function vozSupVer(u, panel){
   vozCadaTresDiasMarcar('hortiVozSupUlt|' + vozSupId(u));
@@ -37435,7 +37433,7 @@ async function vozPresentarSaludo(a, texto, nov){
   if (vozUsuarioAsesor()) vozInfPintarLista();
 }
 async function vozAvisoLogin(a){
-  try { if (sessionStorage.getItem(vozAvisoClave(a))) return; } catch(e){}
+  try { if (sessionStorage.getItem(vozAvisoClave(a)) === vozHoy()) return; } catch(e){}
   await vozEsperarCarga();
   if (!vozUsuarioAsesor()) return;
   if (!vozOverlay.classList.contains('voz-abierto')) vozAbrir({ colapsado:true });
@@ -37455,7 +37453,7 @@ async function vozAvisoLogin(a){
   for (let i = 0; i < 60 && _vozInfTrayendo; i++) await vozEsperar(500);
   if (!vozUsuarioAsesor()) return;
   vozInfActualizar();
-  try { sessionStorage.setItem(vozAvisoClave(a), '1'); } catch(e){}
+  try { sessionStorage.setItem(vozAvisoClave(a), vozHoy()); } catch(e){}
   const c = vozInfConteo();
   const conteo = (c.hay === 1 ? 'Tienes 1 informe preparado' : 'Tienes ' + c.hay + ' informes preparados') +
     (c.vistos === 0 ? ' y no has visto ninguno.' : (c.vistos >= c.hay ? ' y ya los viste todos.' : (c.vistos === 1 ? ' y has visto 1.' : ' y has visto ' + c.vistos + '.')));
@@ -37551,6 +37549,13 @@ async function vozBienvenida(){
   if (!a || _vozBienvenidaHecha) return;
   if (vozFab.classList.contains('voz-oculto')) return;   
   _vozBienvenidaHecha = true;
+  if (!vozEsLunes()){
+    try {
+      const inf = await vozLeerInformeListo(a);
+      if (inf) localStorage.setItem(vozInformeClave(a), JSON.stringify(inf));
+    } catch(e){}
+    return;
+  }
   try { await vozAvisoLogin(a); } catch(e){}
   return;
   if (!vozUsuarioAsesor()) return;
