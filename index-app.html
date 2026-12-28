@@ -27064,10 +27064,13 @@ function renderInformeCorte() {
             <div style="font-size:11px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;color:var(--navy)">Datos de facturación</div>
             <div style="display:flex;gap:8px;flex-wrap:wrap">
               <button type="button" onclick="dividirFacturasPorMaterial()" id="inf-btn-dividir" style="display:none;padding:6px 12px;font-size:10px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;background:transparent;color:var(--navy);border:1px solid var(--navy);border-radius:6px;cursor:pointer;font-family:'Source Sans 3',sans-serif">Dividir por material</button>
-              <button type="button" onclick="agregarFacturaInforme()" style="padding:6px 12px;font-size:10px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;background:var(--navy);color:#fff;border:none;border-radius:6px;cursor:pointer;font-family:'Source Sans 3',sans-serif">+ Agregar factura</button>
             </div>
           </div>
           <div id="inf-facturas-lista" style="display:flex;flex-direction:column;gap:12px"></div>
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px 16px;margin-top:12px">
+            <button type="button" onclick="agregarFacturaInforme()" style="min-height:44px;padding:10px 18px;font-size:14px;font-weight:700;background:var(--navy);color:#fff;border:none;border-radius:4px;cursor:pointer;font-family:'Source Sans 3',sans-serif">Agregar otra factura</button>
+            <div id="inf-facturas-total" style="font-size:14px;color:var(--ink-m)"></div>
+          </div>
         </div>
 
         <!-- Pendiente por facturar (calculado, con color) -->
@@ -27172,6 +27175,11 @@ function recalcInforme() {
   const sumaFacturas = (_informeFacturas || []).reduce((s, f) => s + (parseFloat(f.valor) || 0), 0);
   const hayAlgunValor = (_informeFacturas || []).some(f => parseFloat(f.valor) > 0);
   const valorReal = hayAlgunValor ? sumaFacturas : NaN;
+  const elT = document.getElementById('inf-facturas-total');
+  if (elT) {
+    const nT = (_informeFacturas || []).filter(f => parseFloat(f.valor) > 0).length;
+    elT.innerHTML = nT ? 'Total facturado: <strong style="color:var(--ink)">' + fmtPesoInf(sumaFacturas) + '</strong>' + (nT > 1 ? ' en ' + nT + ' facturas' : '') : '';
+  }
   const box = document.getElementById('inf-pendiente-box');
   const elP = document.getElementById('inf-pendiente-valor');
   const elN = document.getElementById('inf-pendiente-nota');
@@ -27220,15 +27228,15 @@ function renderFacturasInforme() {
         </select>
       </div>` : '';
     const linkHtml = f.link
-      ? `<a href="${f.link}" target="_blank" style="color:var(--navy);font-weight:700;font-size:11px">ver factura adjunta</a>`
+      ? `<a href="${f.link}" target="_blank" style="color:var(--navy);font-weight:700;font-size:13px">${_ccEsc(f.archivoNombre || 'Ver factura adjunta')}</a>`
       : (f.subiendo ? '<span style="font-size:11px;color:var(--ink-l)">Subiendo archivo...</span>' : '');
     const quitarBtn = varias
-      ? `<button type="button" onclick="quitarFacturaInforme(${idx})" title="Quitar esta división" style="position:absolute;top:10px;right:10px;width:24px;height:24px;border-radius:50%;border:1px solid var(--rule);background:var(--white);color:var(--ink-l);cursor:pointer;font-size:13px;line-height:1">✕</button>`
+      ? `<button type="button" onclick="quitarFacturaInforme(${idx})" title="Quitar esta factura" aria-label="Quitar esta factura" style="position:absolute;top:10px;right:10px;width:24px;height:24px;border-radius:50%;border:1px solid var(--rule);background:var(--white);color:var(--ink-l);cursor:pointer;font-size:13px;line-height:1">✕</button>`
       : '';
     return `
       <div style="position:relative;padding:16px;background:var(--s2);border:1px solid var(--rule-l);border-radius:10px">
         ${quitarBtn}
-        ${varias ? `<div style="font-size:10px;font-weight:800;letter-spacing:1px;text-transform:uppercase;color:var(--navy);margin-bottom:10px">División ${idx+1}</div>` : ''}
+        ${varias ? `<div style="font-size:10px;font-weight:800;letter-spacing:1px;text-transform:uppercase;color:var(--navy);margin-bottom:10px">Factura ${idx+1} de ${_informeFacturas.length}</div>` : ''}
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px">
           <div class="inf-field">
             <label class="inf-lbl">Nombre / Razón social <span style="font-weight:400;color:var(--ink-l)">(opcional)</span></label>
@@ -27241,7 +27249,8 @@ function renderFacturasInforme() {
           </div>
           <div class="inf-field">
             <label class="inf-lbl">Adjuntar factura</label>
-            <input type="file" onchange="subirFacturaInformeIdx(${idx}, this)" class="inf-input" style="padding:6px">
+            <input type="file" multiple onchange="subirFacturaInformeIdx(${idx}, this)" class="inf-input" style="padding:6px">
+            <div style="font-size:12px;color:var(--ink-m);margin-top:3px">Puede elegir varios archivos: cada uno queda como una factura.</div>
             <div style="margin-top:4px">${linkHtml}</div>
           </div>
           <div class="inf-field">
@@ -27289,39 +27298,42 @@ function dividirFacturasPorMaterial() {
   recalcInforme();
 }
 
-function subirFacturaInformeIdx(idx, input) {
-  const file = input.files && input.files[0];
-  if (!file || !_informeFacturas[idx]) return;
+/* Cada archivo es una factura: el primero va en esta casilla y los demás abren la suya. */
+async function subirFacturaInformeIdx(idx, input) {
+  const files = [...(input.files || [])], base = _informeFacturas[idx];
+  if (!files.length || !base) return;
   _informeSucio = true; _actualizarCandadoDescarga();
-  const fac = _informeFacturas[idx];
-  fac.subiendo = true;
+  const nuevas = files.slice(1).map(() => ({ material: base.material || '', numero:'', link:'', valor:'', archivoNombre:'', nombre: base.nombre || '' }));
+  _informeFacturas.splice(idx + 1, 0, ...nuevas);
+  const lote = [base].concat(nuevas);
+  lote.forEach(f => { f.subiendo = true; });
   renderFacturasInforme();
-  const reader = new FileReader();
-  reader.onload = function() {
-    const base64 = reader.result.split(',')[1];
-    fetch(CORTES_FAV_API, {
-      method:'POST', redirect:'follow', headers:{'Content-Type':'text/plain;charset=utf-8'},
-      body: JSON.stringify({ accion:'subirFactura', base64, nombreArchivo: file.name, mimeType: file.type })
-    })
-      .then(r => r.json())
-      .then(data => {
-        fac.subiendo = false;
-        if (data.ok && data.link) {
-          fac.link = data.link;
-          fac.archivoNombre = file.name;
-        } else {
-          alert('Error al subir el archivo: ' + (data.error||'desconocido'));
-        }
-        renderFacturasInforme();
-      })
-      .catch(e => {
-        console.error('Error subiendo factura:', e);
-        fac.subiendo = false;
-        renderFacturasInforme();
-        alert('Error de conexión al subir el archivo.');
+  recalcInforme();
+  const fallos = [];
+  for (let k = 0; k < files.length; k++) {   // de a una: el servicio crea la carpeta y el archivo en cada envío
+    const fac = lote[k], file = files[k];
+    try {
+      const base64 = await new Promise((ok, mal) => {
+        const r = new FileReader();
+        r.onload = () => ok(String(r.result).split(',')[1]);
+        r.onerror = () => mal(new Error('no se pudo leer el archivo'));
+        r.readAsDataURL(file);
       });
-  };
-  reader.readAsDataURL(file);
+      const data = await (await fetch(CORTES_FAV_API, {
+        method:'POST', redirect:'follow', headers:{'Content-Type':'text/plain;charset=utf-8'},
+        body: JSON.stringify({ accion:'subirFactura', base64, nombreArchivo: file.name, mimeType: file.type })
+      })).json();
+      if (!data || !data.ok || !data.link) throw new Error((data && data.error) || 'el servicio no respondió');
+      fac.link = data.link;
+      fac.archivoNombre = file.name;
+    } catch (e) {
+      console.error('Error subiendo factura:', e);
+      fallos.push(file.name + ': ' + (e && e.message ? e.message : 'sin conexión'));
+    }
+    fac.subiendo = false;
+    renderFacturasInforme();
+  }
+  if (fallos.length) alert('No se pudo subir:\n' + fallos.join('\n'));
 }
 
 function _buscarInformeExistente(operacion, periodo, nombreCorte) {
@@ -28246,6 +28258,7 @@ function _renderInformesGuardadosImpl() {
 
     let divisiones = [];
     try { divisiones = JSON.parse(inf.facturasJson || '[]'); } catch(e) {}
+    const conSoporte = (divisiones||[]).filter(d => d && (d.link||'').trim());
     const nombradas = (divisiones||[]).filter(d => (d.nombre||'').trim() && parseFloat(d.valor) > 0);
     const cfg = inf.favorito ? [((inf.favorito.colsSel||[]).length + ' columnas'),
                                 inf.favorito.sepMaterial ? 'por material' : '',
@@ -28284,10 +28297,11 @@ function _renderInformesGuardadosImpl() {
         </div>
       </div>
 
-      ${(tieneReal && (inf.numeroFactura || inf.linkFactura)) || nombradas.length >= 2 || inf.editadoPor ? `
+      ${(tieneReal && (inf.numeroFactura || inf.linkFactura)) || conSoporte.length >= 2 || nombradas.length >= 2 || inf.editadoPor ? `
       <div class="ct-notas">
-        ${tieneReal && inf.numeroFactura ? `<span>Factura ${inf.numeroFactura}</span>` : ''}
-        ${tieneReal && inf.linkFactura ? `<a href="${inf.linkFactura}" target="_blank" rel="noopener">ver soporte</a>` : ''}
+        ${tieneReal && inf.numeroFactura && conSoporte.length < 2 ? `<span>Factura ${inf.numeroFactura}</span>` : ''}
+        ${tieneReal && inf.linkFactura && conSoporte.length < 2 ? `<a href="${inf.linkFactura}" target="_blank" rel="noopener">ver soporte</a>` : ''}
+        ${conSoporte.length >= 2 ? conSoporte.map((d, n) => `<a href="${_ccEsc(d.link)}" target="_blank" rel="noopener">${_ccEsc(d.numero || 'Factura ' + (n + 1))}${parseFloat(d.valor) > 0 ? ' · ' + fmtPesoInf(parseFloat(d.valor)) : ''}</a>`).join('') : ''}
         ${nombradas.length >= 2 ? nombradas.map(d => `<span class="ct-rs">${d.nombre} <b>${fmtPesoInf(parseFloat(d.valor)||0)}</b></span>`).join('') : ''}
         ${inf.editadoPor ? `<span class="ct-ed">⚠ Editado${inf.editadoFecha ? ' el '+inf.editadoFecha : ''} por ${inf.editadoPor} — después de facturado</span>` : ''}
       </div>` : ''}
