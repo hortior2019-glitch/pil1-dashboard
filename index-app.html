@@ -13028,7 +13028,7 @@ async function _ingLeerServicio() {
 }
 
 async function fetchIngreso() {
-  _ingSinSesion = false;
+  _ingSinSesion = false; _ingDeCopia = false;
   const inicio = Date.now();
   let r = await _ingLeerServicio();
   /* Los fallos cortos de Google suelen pasar solos: un segundo intento, salvo
@@ -13048,6 +13048,7 @@ async function fetchIngreso() {
 
   console.warn('Ingreso: usando el CSV publicado como respaldo. Causa: ' + r.motivo);
   try { setStatus('Ingreso de material se cargó desde la copia publicada, que puede ir unos minutos atrasada. Causa: ' + r.motivo + '.', 'error'); } catch (e) {}
+  _ingDeCopia = true;
   return await fetchCSV(SHEETS.ingreso);
 }
 
@@ -13063,6 +13064,7 @@ function _normComb(rows){
   return rows;
 }
 let _ingSinSesion = false;
+let _ingDeCopia = false;   /* la última lectura salió de la copia publicada, no de la hoja */
 
 
 function getPesoNeto(r) {
@@ -14842,6 +14844,8 @@ function showPanel(id, el) {
         if (window.dataIngreso) { try { renderCmpChart(window.dataIngreso); } catch(e){} }
       } else if (id === 'cortes') {
         try { mostrarEstadoPinCorte(); if (_cortePinOk) initCortesProveedores(); } catch(e){}
+        /* Con un corte abierto se vuelve a leer la hoja: pudo corregirse en Operaciones. */
+        try { if (_cortePinOk && window._corteActual) _corteConsultaRapida(); } catch(e){}
       } else if (id === 'ProduccionHumus') {
         try { cargarHumusDetalle(); } catch(e) { console.error('cargarHumusDetalle:', e); }
       } else if (id === 'vehiculos') {
@@ -26366,7 +26370,9 @@ function onCorteParamsChange() {
   }
 }
 
-let _corteDatosHora = 0, _corteConsultando = null;
+let _corteDatosHora = 0, _corteConsultando = null, _corteCambio = 0;
+/* Operaciones avisa aquí cuando guarda: lo que hay en memoria ya no es lo último. */
+window.corteDatosCambiaron = function() { _corteDatosHora = 0; _corteCambio = Date.now(); };
 function _corteConsultaRapida() {
   if (_corteConsultando) return _corteConsultando;
   const info = document.getElementById('corte-rango-info');
@@ -26381,7 +26387,9 @@ function _corteConsultaRapida() {
   nota('Consultando los últimos registros…');
   _corteConsultando = (async () => {
     try {
-      const raw = await fetchIngreso();
+      let raw, desde, vueltas = 0;
+      do { desde = Date.now(); raw = await fetchIngreso(); } while (_corteCambio > desde && ++vueltas < 3);
+      if (_ingDeCopia) { nota('La hoja no respondió: se usan los datos ya cargados, que pueden no ser los últimos.'); return false; }
       if (!Array.isArray(raw) || !raw.length) { nota('No se pudo consultar; se usan los datos ya cargados.'); return false; }
       const limpio = raw.filter(r => {
         const mt = (r['Marca temporal'] || '').toString().trim();
@@ -26403,8 +26411,9 @@ function _corteConsultaRapida() {
       console.warn('consulta rápida de cortes:', e);
       nota('No se pudo consultar; se usan los datos ya cargados.');
       return false;
-    } finally { _corteConsultando = null; }
+    } finally { _corteConsultando = null; try { _actualizarCandadoDescarga(); } catch (e) {} }
   })();
+  try { _actualizarCandadoDescarga(); } catch (e) {}
   return _corteConsultando;
 }
 
@@ -26937,9 +26946,10 @@ function generarCorte() {
   });
 
   html += '</div>';
-  cont.innerHTML = avisoAuditadoHtml + duplicadosHtml + alertasPlacaHtml + avisoCortesHtml + html;
+  cont.innerHTML = '<div id="corte-dif"></div>' + avisoAuditadoHtml + duplicadosHtml + alertasPlacaHtml + avisoCortesHtml + html;
 
   renderInformeCorte();
+  _pintarDifCorte();
   _actualizarCandadoDescarga();
 }
 
@@ -27335,10 +27345,23 @@ function _informeDeEsteCorte(operacion, periodo, nombreCorte) {
   return porNombre && (!a || !b || (a.ini <= b.cie && a.cie >= b.ini)) ? porNombre : null;
 }
 
-function guardarInformeCorte() {
+function guardarInformeCorte(yaLeido) {
   const c = window._corteActual;
   if (!c) return;
   const estado = document.getElementById('inf-guardar-estado');
+  /* Se guarda siempre con lo último de la hoja. */
+  if (yaLeido !== true && (_corteConsultando || Date.now() - _corteDatosHora > 60000)) {
+    const eraClave = _corteClave(c);
+    if (estado) { estado.style.color = 'var(--ink-l)'; estado.textContent = 'Trayendo los últimos viajes…'; }
+    _informeSucio = true;   // conserva lo escrito mientras se vuelve a pintar
+    _corteConsultaRapida().then(() => {
+      if (_corteClave(window._corteActual || {}) !== eraClave) return;
+      if (Date.now() - _corteDatosHora <= 60000) { guardarInformeCorte(true); return; }
+      const e = document.getElementById('inf-guardar-estado');
+      if (e) { e.style.color = 'var(--red)'; e.textContent = 'No se guardó: la hoja no respondió con los últimos viajes. Intente de nuevo.'; }
+    });
+    return;
+  }
   if ((_informeFacturas || []).some(f => f.subiendo)) {
     if (estado) { estado.style.color = 'var(--gold)'; estado.textContent = 'Espera a que termine de subir la factura y vuelve a guardar.'; }
     return;
@@ -27474,7 +27497,10 @@ function guardarInformeCorte() {
       }
 
       _informeSucio = false;   
+      if (existente) Object.assign(existente, { viajes: payload.viajes, kgNeto: payload.kgNeto, material: payload.material, periodo: payload.periodo,
+        nombreCorte: payload.nombreCorte, valorSistema: payload.valorSistema });
       _corteMarcarGuardado();
+      _pintarDifCorte();
       try {
         if (fechasAntes) await _liberarMarcasDeCorte(c.prov, fechasAntes.ini, fechasAntes.cie, new Set(registros.map(claveViajeCorte)));
         marcarViajesEnCorte();
@@ -28490,14 +28516,39 @@ function _corteInformeGuardado(c) {
   const inf = _informeDeEsteCorte(c.prov, periodo, nombre);
   return inf && String(inf.id || '').indexOf('__') !== 0 ? inf : null;
 }
+/* Lo guardado contra lo que hay hoy en la hoja, para el mismo material. */
+function _corteDifGuardado() {
+  const c = window._corteActual, inf = _corteInformeGuardado(c);
+  if (!inf) return null;
+  const mat = String(inf.material || '').trim().toLowerCase();
+  const regs = filtrarRegistrosCorte(c.prov, c.ini, c.cie).filter(r => !mat || mat === 'todos' ||
+    ((r['RESIDUO']||r['Residuo']||r['residuo']||'').trim() || 'Sin clasificar').toLowerCase() === mat);
+  const antes = { v: parseFloat(inf.viajes) || 0, kg: parseFloat(inf.kgNeto) || 0 };
+  const ahora = { v: regs.length, kg: Math.round(regs.reduce((s, r) => s + pesoNetoAjustado(r), 0)) };
+  if (antes.v === ahora.v && Math.abs(antes.kg - ahora.kg) <= 1) return null;
+  return { antes, ahora, facturado: parseFloat(inf.valorRealFacturado) > 0 };
+}
+function _pintarDifCorte() {
+  const caja = document.getElementById('corte-dif');
+  if (!caja) return;
+  const d = _corteDifGuardado();
+  const t = x => fmt(x.v) + (x.v === 1 ? ' viaje' : ' viajes') + ' · ' + fmt(x.kg) + ' kg';
+  caja.innerHTML = !d ? '' : '<div class="card" role="status" style="border-left:4px solid var(--navy);padding:16px 20px;margin-bottom:14px;display:flex;align-items:center;gap:14px;flex-wrap:wrap">' +
+    '<div style="flex:1;min-width:220px;font-size:14px;color:var(--ink)"><strong>Los viajes cambiaron después de guardar este corte.</strong>' +
+    '<div style="margin-top:4px;color:var(--ink-m)">Guardado: ' + t(d.antes) + '<br>Ahora: <strong style="color:var(--ink)">' + t(d.ahora) + '</strong></div></div>' +
+    '<button type="button" onclick="_corteIrAGuardar()" style="padding:11px 18px;font-size:13px;font-weight:700;background:var(--navy);color:#fff;border:none;border-radius:4px;cursor:pointer;font-family:inherit">Ir a guardar</button></div>';
+}
 function _corteMotivoBloqueo() {
   const c = window._corteActual;
   if (!c) return 'Genera el corte primero.';
+  if (_corteConsultando) return 'Consultando los últimos registros…';
   const clave = _corteClave(c);
   if (!_corteInformeGuardado(c)) return 'Guarda el corte para poder descargarlo.';
   if (_corteFirmaBase[clave] == null) _corteFirmaBase[clave] = _corteFirma(c);
   if (_informeSucio) return 'Hay cambios del informe sin guardar.';
   if (_corteFirmaBase[clave] !== _corteFirma(c)) return 'El corte cambió después de guardarlo. Guárdalo otra vez.';
+  const dif = _corteDifGuardado();
+  if (dif && !dif.facturado) return 'Los viajes cambiaron después de guardar el corte. Guárdelo otra vez.';
   return '';
 }
 function _corteMarcarGuardado() {
@@ -38537,6 +38588,8 @@ async function llamar(payload){
     err.sinSesion = true;
     throw err;
   }
+  if(['auditGuardar','auditFila','auditViajeNuevo','auditColumna','auditIAConfirmar','auditIAFisico'].indexOf(payload.accion) > -1 &&
+     typeof window.corteDatosCambiaron === 'function') window.corteDatosCambiaron();
   return json;
 }
 
