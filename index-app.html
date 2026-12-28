@@ -10788,12 +10788,14 @@ html[data-ventas] body{background:
 #per-nov-modal .pn-nov button.volver{color:#1c5636;border-color:#cfe3d7}
 #per-nov-modal .pn-nov button.volver:hover{background:#1c5636;border-color:#1c5636;color:#fff}
 #per-nov-modal .pn-vacio{font-size:12.5px;color:var(--ink-l);padding:12px 0;border-bottom:1px solid var(--rule-l,#ececec)}
-#panel-personal .tn-personas .cel.novedad,#panel-personal .tn-dia .c.novedad{
-  background:#e4e4e2;color:#6b6f6c;
+#panel-personal .tn-personas .cel.novedad,#per-area-modal .tn-personas .cel.novedad,#panel-personal .tn-dia .c.novedad{
+  background:#e4e4e2;color:#4a4e4b;
 }
 #panel-personal .tn-personas .cel.novedad .nt,#panel-personal .tn-dia .c.novedad .nt{
   opacity:1;font-weight:700;letter-spacing:.6px;
 }
+#panel-personal .tn-personas .cel.novedad.registrada,#per-area-modal .tn-personas .cel.novedad.registrada,
+#panel-personal .tn-dia .c.novedad.registrada{background:#fbe3b0;color:#5c3d00}
 #panel-personal .tn-personas th.fest,#per-area-modal .tn-personas th.fest{color:#b3261e}
 #panel-personal .tn-personas th.fest .tn-fest,#per-area-modal .tn-personas th.fest .tn-fest{
   font-size:9.5px;font-weight:800;letter-spacing:.8px;text-transform:uppercase;color:#b3261e}
@@ -11477,6 +11479,7 @@ html[data-ventas] body{background:
 #per-mover-modal .rt-f2chk{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--ink-m);margin:2px 0 8px;cursor:pointer}
 #per-mover-modal .rt-cel.vacia .rt-nada{color:#b7bdb8;font-weight:600;padding:3px 0}
 #per-mover-modal .rt-cel.vacia.on{background:#f2f8f4;border-style:solid}
+#per-mover-modal .rt-novet{display:block;font-size:11px;font-weight:700;color:#5c3d00;background:#fbe3b0;border-radius:5px;padding:2px 4px;margin-bottom:4px}
 #per-mover-modal .rt-cel.vacia.fuera{background:#eef0ec}
 #per-mover-modal .rt-cel.vacia.fuera .rt-nada{color:#4a514d}
 #per-mover-modal .rt-split{display:grid;grid-template-columns:minmax(0,1fr) 248px;gap:16px;align-items:start}
@@ -12999,6 +13002,14 @@ function animGauge(pathId, valId, pct, color) {
   const valEl  = document.getElementById(valId);  if (valEl)  valEl.textContent = isNaN(pct) ? '—' : Math.round(pct)+'%';
 }
 
+function motivoHoja(codigo) {
+  if (codigo === 404 || codigo === 410) return 'la hoja de Google fue eliminada o dejó de estar publicada (código ' + codigo + ')';
+  if (codigo === 401 || codigo === 403) return 'la hoja de Google no permite el acceso (código ' + codigo + ')';
+  if (codigo === 429 || codigo >= 500) return 'Google no pudo atender la consulta en este momento (código ' + codigo + ')';
+  if (codigo === 'tiempo') return 'Google no respondió a tiempo';
+  if (codigo === 'vacia') return 'la hoja de Google llegó vacía';
+  return 'Google no entregó la hoja: falta permiso de lectura o falló la conexión';
+}
 async function fetchCSV(url) {
   const proxies = [
     u => u,
@@ -13010,6 +13021,7 @@ async function fetchCSV(url) {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     throw new Error('Sin conexion a internet');
   }
+  let motivo = null;
   for (const proxy of proxies) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 8000);
@@ -13018,8 +13030,10 @@ async function fetchCSV(url) {
       if (res.ok) {
         const text = await res.text();
         if (text.length > 10) return parseCSV(text);
-      }
+        if (motivo === null) motivo = 'vacia';
+      } else if (motivo === null) motivo = res.status;
     } catch(e) {
+      if (motivo === null) motivo = e && e.name === 'AbortError' ? 'tiempo' : 'red';
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         clearTimeout(timer);
         throw new Error('Sin conexion a internet');
@@ -13027,8 +13041,9 @@ async function fetchCSV(url) {
       console.log('Proxy fallo:', proxy(url).slice(0,50));
     }
     finally { clearTimeout(timer); }
+    if (motivo === 404 || motivo === 410) break;
   }
-  throw new Error('Todos los proxies fallaron');
+  throw new Error(motivoHoja(motivo));
 }
 
 function renderIngreso(data, filter) {
@@ -14309,6 +14324,10 @@ async function loadAllData() {
   setStatus('Conectando con Google Sheets...');
 
   let ok = 0, errors = [];
+  const falla = (nombre, e) => {
+    const m = String((e && e.message) || '');
+    errors.push(nombre + ': ' + (/hoja|Google/.test(m) ? m : /conexion/i.test(m) ? 'sin conexión a internet' : 'los datos llegaron, pero no se pudieron mostrar'));
+  };
 
 
   try {
@@ -14331,24 +14350,24 @@ async function loadAllData() {
     try { initCortesProveedores(); } catch(e2) { console.error('initCortes error:', e2); }
     const _fi2 = document.getElementById('footer-ingreso'); if (_fi2) _fi2.textContent = 'Ingreso: '+fmt(dataIngreso.length)+' registros';
     ok++;
-  } catch(e) { errors.push('Ingreso Material'); console.error('Ingreso fetch error:', e); }
+  } catch(e) { falla('Ingreso Material', e); console.error('Ingreso fetch error:', e); }
   try { cargaPaso('ingreso'); } catch(eC) {}
 
   try {
     dataSolicitudes = await fetchCSV(SHEETS.solicitudes);
     ok++;
-  } catch(e) { errors.push('Solicitudes'); console.error('Solicitudes:', e); }
+  } catch(e) { falla('Solicitudes', e); console.error('Solicitudes:', e); }
 
   try {
     dataHE = await fetchCSV(SHEETS.horasExtras);
     ok++;
-  } catch(e) { errors.push('Horas Extras'); console.error('HE:', e); }
+  } catch(e) { falla('Horas Extras (hoja que consulta el asistente)', e); console.error('HE:', e); }
 
   try {
     dataPreopVol = await fetchCSV(SHEETS.preopVol);
     try { if (typeof renderVehiculos === 'function' && _vehiculosCargados) renderVehiculos(); } catch(eV) {}
     ok++;
-  } catch(e) { errors.push('Preop Volquetas'); console.error('PreopVol:', e); }
+  } catch(e) { falla('Preop Volquetas', e); console.error('PreopVol:', e); }
 
   try {
     dataPreopCar = await fetchCSV(SHEETS.preopCar);
@@ -14356,7 +14375,7 @@ async function loadAllData() {
     const dataTractor = dataPreopCar.filter(esTractor);
     renderPreopUnificado(dataCargador, dataTractor, currentFilter);
     ok++;
-  } catch(e) { errors.push('Preop Cargador/Tractor'); console.error('PreopCar:', e); }
+  } catch(e) { falla('Preop Cargador/Tractor', e); console.error('PreopCar:', e); }
   try { cargaPaso('preop'); } catch(eC) {}
 
   try {
@@ -14377,7 +14396,7 @@ async function loadAllData() {
     dataProduccionHumus = await fetchCSV(SHEETS.ProduccionHumus);
     renderProduccionHumus(dataProduccionHumus);
     ok++;
-  } catch(e) { errors.push('Producción Humus'); console.error('Producción Humus:', e); }
+  } catch(e) { falla('Producción Humus', e); console.error('Producción Humus:', e); }
   try { cargaPaso('humus'); } catch(eC) {}
 
   try { cargarHumusDetalle(true); } catch(e) { console.error('prefetch humus:', e); }
@@ -14390,9 +14409,9 @@ async function loadAllData() {
   } else if (errors.length === 0) {
     setStatus('Datos actualizados correctamente — ' + now, 'ok');
   } else if (ok > 0) {
-    setStatus('Actualizacion parcial. Error en: ' + errors.join(', ') + '. Verifique que los Sheets esten publicados.', 'error');
+    setStatus('No se cargó ' + errors.join(' · ') + '. Los demás datos sí se actualizaron.', 'error');
   } else {
-    setStatus('No se pudieron cargar los datos. Verifique la conexion a internet y que los Sheets esten publicados publicamente.', 'error');
+    setStatus('No se cargaron los datos. ' + errors.join(' · ') + '.', 'error');
   }
 
   try { if (window.auditoriaRefrescar) window.auditoriaRefrescar(true); } catch(e){ console.warn('auditoriaRefrescar:', e); }
@@ -49803,7 +49822,8 @@ function montarRotador(a, semana){
     var celdas = fechas.map(function(f){
       var t = porCelda[p.clave + '|' + f];
       if(t && t.vacia) return '<td class="rt-td"><button type="button" class="rt-cel vacia' + (t.fuera ? ' fuera' : '') + '" data-rt="' + esc(p.clave) + '|' + f + '">' +
-        '<span class="rt-nada">' + (t.fuera ? txtSinTurno(semana) : 'descanso') + '</span></button>' +
+        (novedadDelDia(p.clave, f) ? '<span class="rt-novet">' + esc(novedadDelDia(p.clave, f).tipo) + '</span>'
+          : '<span class="rt-nada">' + (t.fuera ? txtSinTurno(semana) : 'descanso') + '</span>') + '</button>' +
         '<button type="button" class="rt-flecha" data-rtmenu="' + esc(p.clave) + '|' + f + '"' +
         ' title="Asignar turno u horas este día"></button></td>';
       if(t && t.fijo) return '<td class="rt-td"><button type="button" class="rt-cel" data-rt="' + esc(p.clave) + '|' + f + '"' +
@@ -49820,6 +49840,7 @@ function montarRotador(a, semana){
       var hpR = cerrado ? numeroHoras(t.bloques ? rotHorasBloques(t.bloques) : (t.horas || horasTurno(t.inicio, t.fin, t.almuerzo))) : '';
       return '<td class="rt-td"><button type="button" class="rt-cel" data-rt="' + esc(p.clave) + '|' + f + '"' +
         ' style="--c:' + col + '">' +
+        (novedadDelDia(p.clave, f) ? '<span class="rt-novet">' + esc(novedadDelDia(p.clave, f).tipo) + '</span>' : '') +
         '<span class="rt-t">' + esc(nombreVisibleTurno(t, a)) + '</span>' +
         (t.bloques || [t]).map(function(b){
           return '<span class="rt-h">' + (b.inicio ? esc(b.inicio) : 'por definir') + '–' + (b.fin ? esc(b.fin) : 'por definir') + '</span>';
@@ -54605,7 +54626,7 @@ function cuadroMes(area, turnos){
 
   var proxima = sumarDias(estaSemana, 7);
   lunes.forEach(function(sem, i){
-    var dela = turnos.filter(function(t){ return t.semana === sem; });
+    var dela = conNovedades(turnos.filter(function(t){ return t.semana === sem; }));
     var horas = dela.reduce(function(a, t){ return a + (t.horas || horasTurno(t.inicio, t.fin, t.almuerzo)); }, 0);
     var kSem = area + '|' + sem;
     var abierta = SEM_ABIERTAS.hasOwnProperty(kSem) ? SEM_ABIERTAS[kSem] : sem === estaSemana;
@@ -54687,6 +54708,29 @@ function sinBajasEnteras(turnos){
   return (turnos || []).filter(function(t){ return trabaja[t.persona || t.nombre]; });
 }
 
+function novedadDelDia(persona, fecha){
+  if(!persona || !fecha) return null;
+  return (P.novedades || []).filter(function(n){
+    return n.persona === persona && !esBaja(n.tipo) && n.desde && n.desde <= fecha && (!n.hasta || n.hasta >= fecha);
+  })[0] || null;
+}
+function novedadTexto(n){
+  return n.tipo + ' · ' + (n.hasta && n.hasta !== n.desde ? 'del ' + fechaCorta(n.desde) + ' al ' + fechaCorta(n.hasta) : fechaCorta(n.desde)) +
+    (n.nota ? ' · ' + n.nota : '');
+}
+/* Un día con novedad manda sobre el turno, igual que en la quincena: no suma horas. */
+function conNovedades(turnos){
+  var puestas = {}, salida = [];
+  (turnos || []).forEach(function(t){
+    var n = novedadDelDia(t.persona, t.fecha);
+    if(!n){ salida.push(t); return; }
+    var k = t.persona + '|' + t.fecha, tenia = t.tenia || (t.inicio && t.fin ? t.inicio + '–' + t.fin : '');
+    if(puestas[k]){ if(!puestas[k].tenia) puestas[k].tenia = tenia; return; }
+    puestas[k] = Object.assign({}, t, { turno: n.tipo, inicio: '', fin: '', horas: 0, nota: '', ajuste: '', tenia: tenia });
+    salida.push(puestas[k]);
+  });
+  return salida;
+}
 function txtSinTurno(semana){
   return semana > lunesDe(isoDe(new Date())) ? 'no trabaja' : 'no trabajó';
 }
@@ -54707,7 +54751,9 @@ function ausentesDeSemana(area, semana, turnos){
     var p = window.personalPorClave && window.personalPorClave(m.persona);
     if(p && p.activo === false) return;
     if(!diasDeMiembro(m).length) return;
-    if(yaPaso && !antes[m.persona]) return;
+    var conNov = false;
+    for(var i = 0; i < 7; i++) if(novedadDelDia(m.persona, sumarDias(semana, i))) conNov = true;
+    if(yaPaso && !antes[m.persona] && !conNov) return;
     var mov = (P.traslados || []).filter(function(x){
       return x.persona === m.persona && x.efectivo && (x.hacia === area || x.desde === area);
     });
@@ -54721,7 +54767,7 @@ function ausentesDeSemana(area, semana, turnos){
 }
 
 function tablaSemana(turnos, semana, ausentes){
-  turnos = sinBajasEnteras(turnos);
+  turnos = conNovedades(sinBajasEnteras(turnos));
   var fechas = [], vistas = {};
   turnos.forEach(function(t){ if(!vistas[t.fecha]){ vistas[t.fecha] = 1; fechas.push(t.fecha); } });
   fechas.sort();
@@ -54771,6 +54817,12 @@ function tablaSemana(turnos, semana, ausentes){
       '" data-nombre="' + esc(p) + '" data-semana="' + esc(semana || '') + '">' + esc(p) + '</button></td>';
     fechas.forEach(function(f){
       var esDom = new Date(f + 'T00:00:00').getDay() === 0;
+      var nov = novedadDelDia(clave, f);
+      if(nov && sinTrabajar.hasOwnProperty(p)){
+        h += '<td class="cel novedad registrada' + (esDom ? ' dom' : '') + '" data-cel="1" data-persona="' + esc(clave) +
+          '" data-fecha="' + f + '" data-quien="' + esc(p) + '" title="' + esc(novedadTexto(nov)) + '"><span class="nt">' + esc(nov.tipo) + '</span></td>';
+        return;
+      }
       if(sinTrabajar.hasOwnProperty(p)){
         h += '<td class="cel libre sin-trab' + (esDom ? ' dom' : '') + '" data-cel="1" data-persona="' + esc(clave) +
           '" data-fecha="' + f + '" data-quien="' + esc(p) +
@@ -54778,6 +54830,7 @@ function tablaSemana(turnos, semana, ausentes){
         return;
       }
       var hoy = suyos.filter(function(t){ return t.fecha === f; });
+      if(nov && !hoy.length) hoy = [{ turno: nov.tipo, inicio: '', fin: '', persona: clave, nombre: p, fecha: f }];
       var t0 = hoy[0];
       var esVF = t0 && !t0.inicio && /valor fijo/i.test(String(t0.nota || ''));
       var esNov = t0 && !t0.inicio && !esVF;
@@ -54809,11 +54862,11 @@ function tablaSemana(turnos, semana, ausentes){
       var esFest = perEsFestivoCO(f);
       var festTrab = esFest && !!pinta;
       var festLibre = esFest && !hoy.length;
-      h += '<td class="cel ' + (pinta ? 'pinta' : (esNov ? 'novedad' : (festLibre ? 'festivo' : 'libre'))) + (esDom ? ' dom' : '') +
+      h += '<td class="cel ' + (pinta ? 'pinta' : (esNov ? 'novedad' + (nov ? ' registrada' : '') : (festLibre ? 'festivo' : 'libre'))) + (esDom ? ' dom' : '') +
         (festTrab ? ' fest-trab' : '') +
         (tocado ? ' tocado' : '') + (t0 && t0.previa ? ' previa' : '') + '"' +
         (pinta ? ' style="background:' + (festTrab ? '#d32f2f' : pinta) + '"' : '') + datos +
-        (t0 ? ' title="' + esc(nombreVisibleTurno(t0)) + (nombreVisibleTurno(t0) !== t0.turno ? ' · turno asignado: ' + esc(t0.turno) : '') + (t0.ajuste ? ' · ' + esc(t0.ajuste) : '') + (festTrab ? ' · trabajó en festivo (HE)' : '') + '"'
+        (nov ? ' title="' + esc(novedadTexto(nov)) + (t0.tenia ? ' · tenía turno ' + esc(t0.tenia) : '') + '"' : t0 ? ' title="' + esc(nombreVisibleTurno(t0)) + (nombreVisibleTurno(t0) !== t0.turno ? ' · turno asignado: ' + esc(t0.turno) : '') + (t0.ajuste ? ' · ' + esc(t0.ajuste) : '') + (festTrab ? ' · trabajó en festivo (HE)' : '') + '"'
             : (festLibre ? ' title="Festivo: no viene, la jornada se paga"' : '')) + '>' + esquinas +
         (hoy.length
           ? hoy.map(function(t){
@@ -54832,7 +54885,8 @@ function tablaSemana(turnos, semana, ausentes){
                   '</span>'
                 : '';
               return (htxt ? '<span class="hs" data-turno="' + esc(t.turno) + '">' + htxt + '</span>' : '') +
-                     '<span class="nt">' + esc(nombreVisibleTurno(t)) + '</span>' + pie;
+                     '<span class="nt">' + esc(nombreVisibleTurno(t)) + '</span>' +
+                     (t.tenia ? '<span class="fest-sub">tenía ' + esc(t.tenia) + '</span>' : '') + pie;
             }).join('') + (festTrab ? '<span class="he-fest">HE · festivo</span>' : '')
           : (festLibre ? '<span class="nt">festivo</span><span class="fest-sub">jornada pagada</span>'
                        : '<span class="nt">descanso</span>')) + '</td>';
@@ -54845,6 +54899,7 @@ function tablaSemana(turnos, semana, ausentes){
 }
 
 function desglosePersona(clave, nombre, semana, turnos){
+  turnos = conNovedades(turnos);
   var suyos = turnos.filter(function(t){ return t.persona === clave || t.nombre === nombre; });
   var colores = coloresDe(turnos);
   var fechas = [];
@@ -54865,6 +54920,8 @@ function desglosePersona(clave, nombre, semana, turnos){
     var esDom = d.getDay() === 0;
     var hoy = suyos.filter(function(t){ return t.fecha === f; })
                    .sort(function(x, y){ return String(x.inicio).localeCompare(String(y.inicio)); });
+    var novD = novedadDelDia(clave, f);
+    if(novD && !hoy.length) hoy = [{ turno: novD.tipo, inicio: '', fin: '', persona: clave, nombre: nombre, fecha: f }];
     var t0 = hoy.filter(function(t){ return t.turno !== 'Hora extra'; })[0] || hoy[0];
     var esVF = t0 && !t0.inicio && /valor fijo/i.test(String(t0.nota || ''));
     var esNov = t0 && !t0.inicio && !esVF;
@@ -54911,7 +54968,7 @@ function desglosePersona(clave, nombre, semana, turnos){
         '<span>' + fechaCorta(f) + (esFestD ? ' · festivo' : '') + '</span></div>' +
       (t0 && !esNov
         ? '<div class="cajas">' + cajasHtml + '</div>'
-        : '<div class="c cel ' + (esNov ? 'novedad' : (esFestD ? 'festivo' : 'libre')) +
+        : '<div class="c cel ' + (esNov ? 'novedad' + (novD ? ' registrada' : '') : (esFestD ? 'festivo' : 'libre')) +
           '" data-cel="1" data-persona="' + esc(clave) + '" data-fecha="' + f + '" data-quien="' + esc(nombre) + '">' +
           '<div class="tu"><span class="nt">' + esc(esNov ? t0.turno : (esFestD ? 'festivo' : 'descanso')) + '</span>' +
           (!esNov && esFestD ? '<span class="fest-sub">jornada pagada</span>' : '') + '</div></div>') +
