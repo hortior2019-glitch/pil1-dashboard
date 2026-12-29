@@ -4650,6 +4650,13 @@ html.mapa-expandido #salir-solo-panel{top:auto;bottom:16px;right:auto;left:50%;t
   #panel-certificado .cols-cert button:disabled{opacity:.35;cursor:default;}
   #panel-certificado .cols-cert .col-quitar{background:#f6e6e6;color:#b23b3b;}
   #panel-certificado .cols-cert .col-quitar:hover{background:#f0d5d5;}
+  #panel-certificado .cols-cert .col-sumar{flex:0 0 auto;display:flex;align-items:center;gap:5px;margin:0;font-size:12px;font-weight:600;color:#444;cursor:pointer}
+  #panel-certificado .cols-cert .col-sumar input{width:auto;margin:0}
+  #panel-certificado .sec-tab{--sec:#7a5c2e;--sec-bg:#fbf8f2}
+  #panel-certificado .tab-edit{margin-bottom:14px;padding-bottom:14px;border-bottom:1px solid var(--border)}
+  #panel-certificado .tab-edit > label{margin-top:10px}
+  #panel-certificado .tab-edit .tab-quitar{width:100%;margin-top:8px;padding:8px;background:#f6e6e6;color:#b23b3b;border-radius:6px;font-size:12px;font-weight:600}
+  #panel-certificado .cert-tabla-tit{margin:18px 0 -10px !important;font-weight:700;break-after:avoid;page-break-after:avoid}
   #panel-certificado .cols-nota{font-size:11px;color:#888;line-height:1.4;}
   #panel-certificado .material-row .mat-remove{
     flex:0 0 auto;
@@ -6204,6 +6211,12 @@ a.act-sinfoto{color:#1c5636;border-style:solid;border-color:#1c5636}
       <button class="btn-list" type="button" onclick="agregarMaterialVacio()" style="width:100%;margin-top:4px;">+ Agregar material</button>
     </div>
 
+    <div class="field cert-sec sec-tab" data-sec="Tablas adicionales">
+      <div id="tablasCertList"></div>
+      <button class="btn-list" type="button" id="btnAgregarTablaCert" onclick="agregarTablaCert()" style="width:100%;">+ Agregar una tabla debajo</button>
+      <div class="cols-nota" id="notaTablasCert" style="margin-top:6px;"></div>
+    </div>
+
     <div class="field db-box cert-sec sec-item" data-sec="5 · Itemizar por viaje">
       <label style="display:block;font-size:12px;font-weight:600;color:var(--gray);margin-bottom:8px;">Itemizar por viaje/manifiesto (pegar cantidades)</label>
       <div class="field" style="margin-bottom:8px;">
@@ -6312,6 +6325,7 @@ a.act-sinfoto{color:#1c5636;border-style:solid;border-color:#1c5636}
           </thead>
           <tbody id="tMaterialesBody"></tbody>
         </table>
+        <div id="certTablasExtra"></div>
 
         <p><b>HORTI ORGANIC SAS CI BIC</b><span id="pParrafo2Rest"></span></p>
 
@@ -46868,6 +46882,8 @@ window.mapaActivar = function(){
 
       fila.appendChild(ver);
       fila.appendChild(titulo);
+      if (col.id === 'cant' && certNuevo)
+        fila.appendChild(casillaSumar(sumarCantidad, v => { sumarCantidad = v; update(); }));
       fila.appendChild(subir);
       fila.appendChild(bajar);
 
@@ -46880,6 +46896,128 @@ window.mapaActivar = function(){
       }
       cont.appendChild(fila);
     });
+  }
+
+  /* Solo para certificados nuevos. Los que se guardaron antes siguen sumando y sin tablas adicionales. */
+  let certNuevo = true, sumarCantidad = true, tablasCert = [];
+
+  function casillaSumar(marcada, alCambiar){
+    const l = document.createElement('label'), c = document.createElement('input');
+    l.className = 'col-sumar';
+    l.title = 'Desmarque para que esta columna no se sume';
+    c.type = 'checkbox'; c.checked = marcada;
+    c.addEventListener('change', () => alCambiar(c.checked));
+    l.appendChild(c); l.appendChild(document.createTextNode('Sumar'));
+    return l;
+  }
+  function limpiarTablasCert(lista){
+    return (Array.isArray(lista) ? lista : []).filter(t => t && Array.isArray(t.columnas) && t.columnas.length).map(t => ({
+      titulo: String(t.titulo || ''),
+      columnas: t.columnas.map(c => ({ titulo: String((c || {}).titulo || ''), sumar: !!(c || {}).sumar })),
+      filas: (Array.isArray(t.filas) ? t.filas : []).map(f => t.columnas.map((c, i) => String((f || [])[i] == null ? '' : f[i])))
+    }));
+  }
+  function ponerOpcionesCert(nuevo, sumar, tablas){
+    certNuevo = nuevo;
+    sumarCantidad = !nuevo || sumar !== false;
+    tablasCert = nuevo ? limpiarTablasCert(tablas) : [];
+    renderColumnasCert();
+    renderTablasCert();
+  }
+  function agregarTablaCert(){
+    if (!certNuevo) return;
+    tablasCert.push({ titulo: '', columnas: [{ titulo: 'DESCRIPCIÓN', sumar: false }, { titulo: 'CANTIDAD', sumar: false }], filas: [['', '']] });
+    renderTablasCert(); update();
+    const t = document.querySelectorAll('#tablasCertList .tab-edit');
+    t[t.length - 1].querySelector('input').focus();
+  }
+  function botonCert(texto, clase, titulo, alTocar){
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = clase; b.textContent = texto; b.title = titulo;
+    b.addEventListener('click', alTocar);
+    return b;
+  }
+  function renderTablasCert(){
+    const cont = document.getElementById('tablasCertList');
+    if (!cont) return;
+    cont.innerHTML = '';
+    document.getElementById('btnAgregarTablaCert').style.display = certNuevo ? '' : 'none';
+    document.getElementById('notaTablasCert').textContent = certNuevo ? 'Sale debajo de los materiales.' : 'Disponible solo en certificados nuevos.';
+    tablasCert.forEach((t, n) => {
+      const caja = document.createElement('div'), pinta = () => { renderTablasCert(); update(); };
+      const rotulo = x => { const l = document.createElement('label'); l.textContent = x; caja.appendChild(l); };
+      const campo = (valor, ayuda, clase, poner) => {
+        const i = document.createElement('input');
+        i.className = clase; i.value = valor; i.placeholder = ayuda; i.setAttribute('aria-label', ayuda);
+        i.addEventListener('input', () => { poner(i.value); update(); });
+        return i;
+      };
+      caja.className = 'tab-edit';
+      rotulo('Título de la tabla (opcional)');
+      caja.appendChild(campo(t.titulo, 'Título de la tabla', '', v => { t.titulo = v; }));
+
+      rotulo('Columnas');
+      const cols = document.createElement('div');
+      cols.className = 'cols-cert';
+      const mover = (i, j) => {
+        [t.columnas].concat(t.filas).forEach(l => { const x = l[i]; l[i] = l[j]; l[j] = x; });
+        pinta();
+      };
+      t.columnas.forEach((c, i) => {
+        const f = document.createElement('div');
+        f.className = 'col-fila';
+        f.appendChild(campo(c.titulo, 'Nombre de la columna', 'col-titulo', v => { c.titulo = v; }));
+        f.appendChild(casillaSumar(c.sumar, v => { c.sumar = v; update(); }));
+        const sube = botonCert('↑', '', 'Mover a la izquierda', () => mover(i, i - 1)), baja = botonCert('↓', '', 'Mover a la derecha', () => mover(i, i + 1));
+        sube.disabled = i === 0; baja.disabled = i === t.columnas.length - 1;
+        f.appendChild(sube); f.appendChild(baja);
+        if (t.columnas.length > 1) f.appendChild(botonCert('×', 'col-quitar', 'Quitar esta columna', () => {
+          if (t.filas.some(x => x[i].trim()) && !confirm('¿Quitar la columna "' + (c.titulo || 'sin nombre') + '"? Se borra también lo que se escribió en ella.')) return;
+          t.columnas.splice(i, 1); t.filas.forEach(x => x.splice(i, 1)); pinta();
+        }));
+        cols.appendChild(f);
+      });
+      caja.appendChild(cols);
+      const masCol = botonCert('+ Agregar columna', 'btn-list', '', () => { t.columnas.push({ titulo: '', sumar: false }); t.filas.forEach(x => x.push('')); pinta(); });
+      masCol.style.width = '100%'; caja.appendChild(masCol);
+
+      rotulo('Filas');
+      t.filas.forEach((fila, k) => {
+        const f = document.createElement('div');
+        f.className = 'material-row' + (t.columnas.length > 3 ? ' mat-ancha' : '');
+        t.columnas.forEach((c, i) => f.appendChild(campo(fila[i], c.titulo || 'Columna ' + (i + 1), 'mat-extra', v => { fila[i] = v; })));
+        f.appendChild(botonCert('×', 'mat-remove', 'Quitar esta fila', () => {
+          t.filas.splice(k, 1);
+          if (!t.filas.length) t.filas.push(t.columnas.map(() => ''));
+          pinta();
+        }));
+        caja.appendChild(f);
+      });
+      const masFila = botonCert('+ Agregar fila', 'btn-list', '', () => { t.filas.push(t.columnas.map(() => '')); pinta(); });
+      masFila.style.width = '100%'; caja.appendChild(masFila);
+      caja.appendChild(botonCert('Quitar esta tabla', 'tab-quitar', '', () => {
+        if (t.filas.some(x => x.some(v => v.trim())) && !confirm('¿Quitar esta tabla y todo lo que tiene escrito?')) return;
+        tablasCert.splice(n, 1); pinta();
+      }));
+      cont.appendChild(caja);
+    });
+  }
+  /* Las tablas adicionales, como salen en el certificado. */
+  function pintarTablasCert(){
+    const cont = document.getElementById('certTablasExtra');
+    const num = v => /[a-z]/i.test(v) ? NaN : numeroCert(v);
+    cont.innerHTML = tablasCert.map(t => {
+      const suma = t.columnas.map((c, i) => c.sumar ? t.filas.reduce((s, f) => s + (num(f[i]) || 0), 0) : null);
+      const primera = suma.findIndex(s => s !== null);
+      let pie = '';
+      if (primera > -1){
+        pie = '<tr class="total-row">' + (primera > 0 ? '<td colspan="' + primera + '">Total</td>' : '') +
+          suma.slice(primera).map((s, i) => '<td>' + (s === null ? '' : (i === 0 && primera === 0 ? 'Total: ' : '') + formatKg(s)) + '</td>').join('') + '</tr>';
+      }
+      return (t.titulo.trim() ? '<p class="cert-tabla-tit">' + escapeHtml(t.titulo.trim()) + '</p>' : '') +
+        '<table class="cert-table"><thead><tr>' + t.columnas.map(c => '<th>' + escapeHtml(c.titulo) + '</th>').join('') + '</tr></thead><tbody>' +
+        t.filas.map(f => '<tr>' + f.map((v, i) => '<td>' + escapeHtml(t.columnas[i].sumar && !isNaN(num(v)) ? formatKg(v) : v.trim()) + '</td>').join('') + '</tr>').join('') + pie + '</tbody></table>';
+    }).join('');
   }
 
   function moverColumnaCert(i, paso){
@@ -47415,6 +47553,7 @@ window.mapaActivar = function(){
     const anterior = certCodigo;
     certCodigo = '';
     certFormatoViejo = false;
+    ponerOpcionesCert(true, sumarCantidad, tablasCert);
     renderVerificacion();
     update();
     setStatus('Datos de ' + (anterior || 'el certificado') + ' pasados al formato nuevo. Revísalos y guarda: queda como un certificado nuevo con su propio código; el ' + (anterior || 'anterior') + ' no cambia.', 'ok');
@@ -47439,6 +47578,7 @@ window.mapaActivar = function(){
     mostrarImagenReferencia('');
     certCodigo = '';
     certFormatoViejo = false;
+    ponerOpcionesCert(true, true, []);
     setMateriales([]);
     _p1Auto = generarParrafo1Texto();
     $('parrafo1').value = _p1Auto;
@@ -47605,7 +47745,7 @@ window.mapaActivar = function(){
         const td = document.createElement('td');
         td.className = 'col-' + col.id;
         td.textContent = col.id === 'item' ? String(i + 1)
-          : col.id === 'cant' ? formatCantidad(m.cantidad)
+          : col.id === 'cant' ? (sumarCantidad || !isNaN(numeroCert(m.cantidad)) ? formatCantidad(m.cantidad) : String(m.cantidad || '').trim())
           : String(valorCelda(m, col)).trim();
         tr.appendChild(td);
       });
@@ -47615,13 +47755,14 @@ window.mapaActivar = function(){
     const trTotal = document.createElement('tr');
     trTotal.className = 'total-row';
     const tdTotalLabel = document.createElement('td');
-    tdTotalLabel.textContent = 'Total, disposición mes de ';
+    /* Sin suma, la fila solo conserva el periodo. */
+    tdTotalLabel.textContent = sumarCantidad ? 'Total, disposición mes de ' : 'Disposición mes de ';
     const spanPeriodo = document.createElement('span');
     spanPeriodo.id = 'tPeriodo';
     spanPeriodo.textContent = periodo;
     tdTotalLabel.appendChild(spanPeriodo);
     const iCant = cols.map(c => c.id).indexOf('cant');
-    if (iCant < 0){
+    if (iCant < 0 || !sumarCantidad){
       tdTotalLabel.colSpan = Math.max(1, cols.length);
       trTotal.appendChild(tdTotalLabel);
     } else {
@@ -47646,7 +47787,8 @@ window.mapaActivar = function(){
         }
       }
     }
-    tbody.appendChild(trTotal);
+    if (sumarCantidad || periodo.trim()) tbody.appendChild(trTotal);
+    pintarTablasCert();
     repartirMarcaDeAgua();
   }
 
@@ -47662,6 +47804,7 @@ window.mapaActivar = function(){
 
   document.getElementById('mostrarActa').addEventListener('change', update);
   renderColumnasCert();
+  renderTablasCert();
 
   document.getElementById('tipoParrafo1').addEventListener('change', () => {
     const esIntermediario = document.getElementById('tipoParrafo1').value === 'intermediario';
@@ -47765,7 +47908,7 @@ window.mapaActivar = function(){
   const VERIFICACION_GITHUB_URL = 'https://hortior2019-glitch.github.io/pil1-dashboard/verificar.html';
 
   function recolectarDatosParrafo1(){
-    return {
+    return Object.assign(certNuevo ? { version: 2, sumarCantidad: sumarCantidad, tablas: tablasCert } : {}, {
       tipo: document.getElementById('tipoParrafo1').value,
       texto: document.getElementById('parrafo1').value,
       titulo: tituloCertificado(),
@@ -47780,11 +47923,12 @@ window.mapaActivar = function(){
       nitIntermediaria: document.getElementById('nitIntermediaria').value,
       direccionIntermediaria: document.getElementById('direccionIntermediaria').value,
       telIntermediaria: document.getElementById('telIntermediaria').value
-    };
+    });
   }
 
   function aplicarDatosParrafo1(datos){
     datos = datos || {};
+    ponerOpcionesCert(datos.version >= 2, datos.sumarCantidad, datos.tablas);
     document.getElementById('tipoParrafo1').value = datos.tipo || 'estandar';
     document.getElementById('tituloCert').value = datos.titulo || CERT_TITULO;
     document.getElementById('unidadCertificacion').value = datos.unidad || 'kg';
@@ -47886,7 +48030,9 @@ window.mapaActivar = function(){
     btn.disabled = true;
     if (btnN) btnN.disabled = true;
     setStatus(comoNuevo && anterior ? 'Creando un certificado nuevo...' : 'Guardando...', '');
+    const eraNuevo = certNuevo;
     try{
+      if (comoNuevo) certNuevo = true;
       const datos = recolectarDatos();
       if (comoNuevo){
         datos.codigo = '';       
@@ -47917,8 +48063,10 @@ window.mapaActivar = function(){
             : 'Certificado guardado. Código de verificación: ' + (certCodigo || '—'));
       if (marcado.omitido) msg += ' (sin conectar con la base de ingresos: configura INGRESO_SCRIPT_URL)';
       else if (marcado.conflictos > 0) msg += ' — Aviso: ' + marcado.conflictos + ' viaje(s) ya estaban certificados y no se volvieron a marcar.';
+      if (!eraNuevo && certNuevo) ponerOpcionesCert(true, sumarCantidad, tablasCert);
       setStatus(msg, 'ok');
     }catch(err){
+      certNuevo = eraNuevo;
       setStatus('No se pudo guardar: ' + err.message, 'err');
     }finally{
       btn.disabled = false;
@@ -48167,7 +48315,8 @@ window.mapaActivar = function(){
     cont.innerHTML = '';
     filtrados.forEach(rec => {
       const { total, nombres, cantidad } = totalYResumenMateriales(rec);
-      const unidad = (() => { try { return JSON.parse(rec.Parrafo1Datos || '{}').unidad || 'kg'; } catch(e){ return 'kg'; } })();
+      const datosP1 = (() => { try { return JSON.parse(rec.Parrafo1Datos || '{}') || {}; } catch(e){ return {}; } })();
+      const unidad = datosP1.unidad || 'kg';
       const div = document.createElement('div');
       const esSeleccionado = !!(rec.Codigo && registroSeleccionadoCodigo && rec.Codigo === registroSeleccionadoCodigo);
       div.className = 'saved-card' + (esSeleccionado ? ' selected' : '');
@@ -48178,7 +48327,7 @@ window.mapaActivar = function(){
         ? '<img class="card-imagen" src="' + rec.ImagenRef + '">'
         : '<div class="card-imagen-placeholder">' + escapeHtml(inicial) + '</div>';
 
-      const cantidadTexto = unidad === 'viajes'
+      const cantidadTexto = datosP1.sumarCantidad === false ? 'Sin total' : unidad === 'viajes'
         ? Math.round(total) + ' viaje(s)'
         : formatKg(total) + ' kg';
 
@@ -48625,6 +48774,7 @@ window.mapaActivar = function(){
   window.aplicarCantidadesIndividuales = aplicarCantidadesIndividuales;
   window.agregarMaterialVacio = agregarMaterialVacio;
   window.agregarColumnaCert = agregarColumnaCert;
+  window.agregarTablaCert = agregarTablaCert;
   window.abrirExplorador = abrirExplorador;
   window.exportarDesdeExplorador = exportarDesdeExplorador;
   window.cargarGuardados = cargarGuardados;
