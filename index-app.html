@@ -10170,6 +10170,10 @@ html[data-ventas] body{background:
   text-decoration:none;font-family:'Source Sans 3',sans-serif;white-space:nowrap}
 #per-docs-modal .pd-doc a:hover{border-color:#1c5636;color:#1c5636}
 #per-docs-modal .pd-doc button:hover{border-color:#b23b3b;color:#b23b3b}
+#per-docs-modal .pd-doc .pd-clas:hover{border-color:#1c5636;color:#1c5636}
+#per-docs-modal .pd-tipo select{width:100%;min-height:40px;padding:6px 8px;font:inherit;font-size:16px;font-weight:600;border:1px solid var(--rule);border-radius:6px;background:var(--white);color:var(--ink)}
+@media(max-width:560px){#per-docs-modal .pd-doc{flex-wrap:wrap}#per-docs-modal .pd-doc .pd-d{flex:1 1 calc(100% - 44px)}
+  #per-docs-modal .pd-doc a,#per-docs-modal .pd-doc button{flex:1;min-height:44px;display:flex;align-items:center;justify-content:center}}
 #per-docs-modal .pd-vacio{font-size:12.5px;color:var(--ink-l);padding:12px 0;border-bottom:1px solid var(--rule-l,#ececec)}
 #per-docs-modal .pd-campos,#per-nov-modal .pd-campos{display:flex;gap:12px;flex-wrap:wrap}
 #per-docs-modal .pd-campos > div,#per-nov-modal .pd-campos > div{flex:1 1 160px;min-width:0}
@@ -12388,7 +12392,7 @@ html[data-ventas] body{background:
         <datalist id="pd-tipos">
           <option value="Cédula"><option value="Contrato"><option value="Hoja de vida"><option value="Acuerdo de confidencialidad">
           <option value="Examen médico"><option value="Afiliación EPS"><option value="Afiliación ARL">
-          <option value="Certificado"><option value="Curso o capacitación"><option value="Otro">
+          <option value="Certificado parafiscales"><option value="Curso o capacitación"><option value="Otro">
         </datalist>
       </div>
       <div>
@@ -14803,10 +14807,8 @@ async function loadAllData() {
     ok++;
   } catch(e) { falla('Solicitudes', e); console.error('Solicitudes:', e); }
 
-  try {
-    dataHE = await fetchCSV(SHEETS.horasExtras);
-    ok++;
-  } catch(e) { falla('Horas Extras (hoja que consulta el asistente)', e); console.error('HE:', e); }
+  /* La hoja vieja de Horas Extras ya no existe en Google: no se pide en cada actualización.
+     El asistente la busca solo si se le pregunta por ella. */
 
   try {
     dataPreopVol = await fetchCSV(SHEETS.preopVol);
@@ -52920,7 +52922,16 @@ var DOC_BASE = [['Cédula', /cedula/], ['Hoja de vida', /hoja de vida/], ['Contr
 function docTipo(t){
   var x = String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   var b = DOC_BASE.slice().reverse().filter(function(d){ return d[1].test(x); })[0];
-  return b ? b[0] : t;
+  return b ? b[0] : docNom(t);
+}
+/* Lo que se cargó como "Certificado" a secas es el certificado de parafiscales. */
+function docNom(t){ return /^\s*certificados?\s*$|parafiscal/i.test(t || '') ? 'Certificado parafiscales' : t; }
+/* Los tipos a los que se puede pasar un documento: los de ingreso, los de la lista y los que ya se usan. */
+function docTipos(){
+  var l = DOC_BASE.map(function(d){ return d[0]; });
+  [].forEach.call(document.querySelectorAll('#pd-tipos option'), function(o){ l.push(o.value); });
+  (P.documentos || []).forEach(function(d){ l.push(docTipo(d.tipo)); });
+  return l.filter(function(t, i){ return t && t !== 'Otro' && t !== 'Documento' && l.indexOf(t) === i; }).concat('Otro');
 }
 function docsFaltan(clave){
   var tiene = docsDe(clave).map(function(d){ return docTipo(d.tipo); });
@@ -52974,7 +52985,7 @@ function pintarDocumentos(){
     return '<div class="pd-doc">' +
       '<div class="pd-ico">' + esc(extCorta(d.archivo)) + '</div>' +
       '<div class="pd-d">' +
-        '<div class="pd-tipo">' + esc(d.tipo || 'Documento') + '</div>' +
+        '<div class="pd-tipo">' + esc(docNom(d.tipo) || 'Documento') + '</div>' +
         '<div class="pd-dato">' + esc(d.archivo || '') +
           (d.peso ? ' · ' + pesoCorto(d.peso) : '') +
           (d.subido ? ' · ' + esc(String(d.subido).slice(0, 10)) : '') + '</div>' +
@@ -52982,12 +52993,43 @@ function pintarDocumentos(){
           (vencido ? 'venció el ' : 'vence el ') + esc(d.vence) + '</div>' : '') +
       '</div>' +
       (d.enlace ? '<a href="' + esc(d.enlace) + '" target="_blank" rel="noopener">Abrir</a>' : '') +
+      '<button type="button" class="pd-clas" data-pd-clas="' + esc(d.id) + '">Clasificar</button>' +
       '<button type="button" data-pd-quitar="' + esc(d.id) + '">Quitar</button>' +
     '</div>';
   }).join('');
+  caja.querySelectorAll('[data-pd-clas]').forEach(function(b){
+    b.onclick = function(){ clasificarDocumento(b.dataset.pdClas, b); };
+  });
   caja.querySelectorAll('[data-pd-quitar]').forEach(function(b){
     b.onclick = function(){ quitarDocumento(b.dataset.pdQuitar, b); };
   });
+}
+function clasificarDocumento(id, boton){
+  var d = (P.documentos || []).filter(function(x){ return x.id === id; })[0];
+  if(!d) return;
+  var hoy = docTipo(d.tipo), s = document.createElement('select');
+  var tit = boton.parentNode.querySelector('.pd-tipo');
+  if(tit.querySelector('select')){ pintarDocumentos(); return; }
+  s.setAttribute('aria-label', 'Tipo de documento');
+  s.innerHTML = '<option value="">Elija el tipo…</option>' + docTipos().map(function(t){
+    return '<option' + (t === hoy ? ' disabled' : '') + '>' + esc(t) + '</option>'; }).join('');
+  tit.textContent = ''; tit.appendChild(s);
+  boton.textContent = 'Cancelar';
+  s.focus();
+  s.onchange = function(){
+    if(!s.value) return;
+    s.disabled = boton.disabled = true; boton.textContent = 'Guardando…';
+    pedir({ accion:'perDocTipo', id: id, tipo: s.value }).then(function(r){
+      P.documentos = r.documentos || P.documentos;
+      guardarLocal(); pintarDocumentos(); pintar();
+      var vt = $p('per-vista-tablero');
+      if(vt && vt.style.display !== 'none' && HEX.datos) pintarHorasExtra();
+    }).catch(function(e){
+      pintarDocumentos();
+      $p('pd-error').style.color = '';
+      $p('pd-error').textContent = /no reconocida/.test(e.message || '') ? 'Falta publicar la nueva versión del servicio de Personal.' : (e.message || 'No se pudo clasificar.');
+    });
+  };
 }
 function extCorta(nombre){
   var m = String(nombre || '').match(/\.([0-9A-Za-z]{1,5})$/);
@@ -58064,7 +58106,7 @@ function frhQuitar(id, boton){
 }
 
 var PER_PODER_DE = {
-  perGuardar:'docs', perDocSubir:'docs', perDocBorrar:'docs', perReincorporar:'docs',
+  perGuardar:'docs', perDocSubir:'docs', perDocBorrar:'docs', perDocTipo:'docs', perReincorporar:'docs',
   perAreaGuardar:'horas', perAreaBorrar:'horas', perCopiarSemana:'horas',
   perSemanaCuadro:'horas', perSemanaAjustar:'horas', perTurnoEditar:'horas',
   perExtraGuardar:'horas', perExtraBorrar:'horas', perPlantillaGuardar:'horas', perPlantillaBorrar:'horas',
@@ -61315,7 +61357,7 @@ button.hx-dia:focus-visible{outline:2px solid #17201b;outline-offset:1px}
       tipos.map(function(x){ var p = x.n / (act.length || 1) * 100; return '<div class="px-it pt-o"' + tip(x.t, x.n + ' de ' + act.length, ['Activos con este documento cargado']) + '><span class="px-it-n">' + esc(x.t) + '</span><span class="px-b"><i style="width:' + p.toFixed(1) + '%;background:#2f6690"></i></span><span class="px-v pt-w">' + x.n + ' de ' + act.length + '</span></div>'; }).join('') +
       (alert.length ? '<div class="hx-sub-tit" style="margin-top:12px">Vencidos y por vencer</div>' + alert.slice(0, 8).map(function(d){
         var v = d.vence < hoy, dd = difDias(d.vence, hoy);
-        return '<button type="button" class="pt-d" data-hx="ptDoc" data-v="' + esc(d.persona) + '"><span>' + esc(kit.nombre(d.nombre || esAct[d.persona].nombre)) + '</span><span>' + esc(d.tipo || 'Documento') + '</span><span class="px-chip ' + (v ? 'malo' : 'reg') + '">' + (v ? 'hace ' + dd + ' d' : 'en ' + (-dd) + ' d') + '</span></button>';
+        return '<button type="button" class="pt-d" data-hx="ptDoc" data-v="' + esc(d.persona) + '"><span>' + esc(kit.nombre(d.nombre || esAct[d.persona].nombre)) + '</span><span>' + esc(kit.docTipo(d.tipo) || 'Documento') + '</span><span class="px-chip ' + (v ? 'malo' : 'reg') + '">' + (v ? 'hace ' + dd + ' d' : 'en ' + (-dd) + ' d') + '</span></button>';
       }).join('') : '') + '</div>';
   }
   function ptPlantillaHTML(L){
