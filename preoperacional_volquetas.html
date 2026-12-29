@@ -753,6 +753,45 @@
   }
   .u-opt.on { border-color: var(--green-dark); background: var(--green-light); color: var(--green-dark); }
   .u-nota { font-size: 13px; color: var(--text-muted); margin-top: 6px; min-height: 1em; }
+  /* ══ DOCUMENTOS POR PLACA ══ */
+  .arch { display: flex; flex-direction: column; gap: 14px; }
+  .carp-tab {
+    display: inline-block; margin-left: 14px; padding: 5px 16px 4px; font-size: 13px; font-weight: 600;
+    color: var(--text-muted); background: #dbe6d7; border-radius: 6px 6px 0 0;
+  }
+  .carp-cab {
+    display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 12px 16px;
+    border: 0; border-radius: 6px; background: #dbe6d7; color: var(--text); text-align: left;
+    font-family: 'Barlow', sans-serif; cursor: pointer; -webkit-tap-highlight-color: transparent;
+  }
+  .carp-cab:focus-visible, .carp-hoja:focus-visible, .arch-btn:focus-visible { outline: 3px solid var(--green-mid); outline-offset: 2px; }
+  .carp-placa { flex: 1; font-size: 21px; font-weight: 700; letter-spacing: .03em; }
+  .carp-n { font-size: 14px; color: #465543; }
+  .carp-cab svg { flex-shrink: 0; transition: transform .18s; }
+  .carp.abierta .carp-cab { background: var(--green-dark); color: #fff; border-radius: 6px 6px 0 0; }
+  .carp.abierta .carp-tab { background: var(--green-dark); color: #fff; }
+  .carp.abierta .carp-n { color: #fff; }
+  .carp.abierta .carp-cab svg { transform: rotate(180deg); }
+  .carp-hojas { display: none; padding: 10px; background: #dbe6d7; border-radius: 0 0 6px 6px; }
+  .carp.abierta .carp-hojas { display: flex; flex-direction: column; gap: 8px; }
+  .carp-hoja {
+    display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 10px 14px; border-radius: 4px;
+    background: #fff; color: var(--text); text-decoration: none;
+  }
+  .carp-hoja div { flex: 1; min-width: 0; }
+  .carp-hoja b { display: block; font-size: 16px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
+  .carp-hoja small { font-size: 13px; color: #56654f; }
+  .carp-hoja span { font-size: 14px; font-weight: 700; color: var(--green-dark); }
+  .arch-msg { padding: 14px 4px; font-size: 15px; color: #465543; }
+  .arch-btn {
+    display: block; margin-top: 12px; min-height: 44px; padding: 10px 20px; border: 0; border-radius: 6px;
+    background: var(--green-dark); color: #fff; font: 700 14px 'Barlow', sans-serif; cursor: pointer;
+  }
+  @media (max-width: 640px) {
+    .nav-tab { flex: 1 1 auto; padding: 16px 4px; text-align: center; letter-spacing: .03em; white-space: nowrap; }
+  }
+  @media (prefers-reduced-motion: reduce) { .carp-cab svg { transition: none; } }
+
 </style>
 </head>
 <body>
@@ -805,6 +844,7 @@
 <nav class="nav-tabs">
   <div class="nav-tab active" data-tab="preop"       onclick="switchTab('preop')">Nueva Inspección</div>
   <div class="nav-tab"        data-tab="combustible" onclick="switchTab('combustible')">Combustible</div>
+  <div class="nav-tab"        data-tab="documentos"  onclick="switchTab('documentos')">Documentos</div>
 </nav>
 
 <!-- MAIN CONTENT -->
@@ -1045,6 +1085,11 @@
   </div>
 
 </div><!-- /panel-combustible -->
+
+<!-- ════════ PANEL: DOCUMENTOS ════════ -->
+<div class="tab-panel" id="panel-documentos">
+  <div class="arch" id="archivo-placas" aria-live="polite"></div>
+</div>
 
 </main>
 
@@ -1413,6 +1458,7 @@ function switchTab(name) {
   document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
   const panel = document.getElementById('panel-' + name);
   if (panel) panel.classList.add('active');
+  if (name === 'documentos') abrirArchivo();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
@@ -2019,6 +2065,95 @@ async function pinSubmit() {
   loginEsperando(false);
   btn.disabled = false;
   btn.textContent = 'Ingresar';
+}
+
+// ── DOCUMENTOS POR PLACA ─────────────────────────────────────
+/* Los PDF que se cargan en Vehículos Carga del tablero, una carpeta por
+   placa. Solo consulta. El servidor pide el PIN con el que se ingresó. */
+let archPlacas = null, archAbierta = '', archCargando = false;
+
+function archEsc(t) { return String(t == null ? '' : t).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';'); }
+
+function archFecha(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || '');
+  return m ? 'Cargado el ' + (+m[3]) + ' ' + ['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'][m[2] - 1] + ' ' + m[1] : '';
+}
+
+// Primero los que se piden en la vía; los demás, del más nuevo al más viejo.
+function archOrden(titulo) {
+  const t = String(titulo).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  return /soat/.test(t) ? 0 : /tec\w*.{0,2}mec/.test(t) ? 1 : /tarjeta|licencia de transito/.test(t) ? 2 : 3;
+}
+
+function archPlacaElegida() {
+  const ref = typeof referenciaSeleccionada !== 'undefined' ? referenciaSeleccionada : '';
+  const val = id => (document.getElementById(id) || {}).value || '';
+  return placaNorm(val('placa') || ref || val('comb-placa'));
+}
+
+function archMensaje(texto, reintentar) {
+  document.getElementById('archivo-placas').innerHTML = '<div class="arch-msg">' + archEsc(texto) +
+    (reintentar ? '<button type="button" class="arch-btn" onclick="cargarArchivo()">Reintentar</button>' : '') + '</div>';
+}
+
+function pintarArchivo() {
+  const elegida = archPlacaElegida();
+  const lista = archPlacas.slice().sort((a, b) =>
+    (placaNorm(b.placa) === elegida) - (placaNorm(a.placa) === elegida) ||
+    (b.documentos.length > 0) - (a.documentos.length > 0) || a.placa.localeCompare(b.placa));
+  document.getElementById('archivo-placas').innerHTML = lista.map((v, i) => {
+    const p = placaNorm(v.placa), abierta = p === archAbierta, n = v.documentos.length;
+    const docs = v.documentos.slice().sort((a, b) =>
+      archOrden(a.titulo) - archOrden(b.titulo) || String(b.creado).localeCompare(String(a.creado)));
+    return '<section class="carp' + (abierta ? ' abierta' : '') + '">' +
+      '<div class="carp-tab">' + archEsc(v.categoria || 'Vehículo') + '</div>' +
+      '<button type="button" class="carp-cab" data-placa="' + p + '" aria-expanded="' + abierta + '" aria-controls="carp-' + i + '">' +
+        '<span class="carp-placa">' + archEsc(v.placa) + '</span>' +
+        '<span class="carp-n">' + (n ? n + (n === 1 ? ' documento' : ' documentos') : 'Sin documentos') + '</span>' +
+        '<svg width="14" height="9" viewBox="0 0 12 8" aria-hidden="true"><path d="M1 1l5 5 5-5" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round"/></svg>' +
+      '</button><div class="carp-hojas" id="carp-' + i + '">' +
+      (docs.map(d => /^https:\/\//.test(d.archivo || '')
+        ? '<a class="carp-hoja" href="' + archEsc(d.archivo) + '" target="_blank" rel="noopener"><div><b>' + archEsc(d.titulo) +
+          '</b><small>' + archFecha(d.creado) + '</small></div><span>Abrir</span></a>' : '').join('') ||
+        '<div class="arch-msg">Esta placa aún no tiene documentos.</div>') +
+      '</div></section>';
+  }).join('') || '<div class="arch-msg">No hay vehículos registrados.</div>';
+}
+
+document.getElementById('archivo-placas').addEventListener('click', e => {
+  const b = e.target.closest('.carp-cab');
+  if (!b) return;
+  archAbierta = archAbierta === b.dataset.placa ? '' : b.dataset.placa;
+  pintarArchivo();
+  const nuevo = document.querySelector('.carp-cab[data-placa="' + b.dataset.placa + '"]');
+  nuevo.focus({ preventScroll: true });
+  nuevo.scrollIntoView({ block: 'nearest' });
+});
+
+async function cargarArchivo() {
+  if (archCargando) return;
+  archCargando = true;
+  if (!archPlacas) archMensaje('Cargando documentos…');
+  const ctl = new AbortController(), reloj = setTimeout(() => ctl.abort(), 30000);
+  try {
+    const r = await fetch(PREOP_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ tipo: 'documentos', pin: pinValue }), signal: ctl.signal });
+    const d = await r.json();
+    if (!d || !d.ok) throw new Error('sin lista');
+    archPlacas = d.placas;
+    pintarArchivo();
+  } catch (e) {
+    if (!archPlacas) archMensaje('No se pudieron cargar los documentos. Revise la señal e intente de nuevo.', true);
+  }
+  clearTimeout(reloj);
+  archCargando = false;
+}
+
+// Al entrar a la pestaña: abre la carpeta de la placa elegida y actualiza la lista.
+function abrirArchivo() {
+  archAbierta = archPlacaElegida() || archAbierta;
+  if (archPlacas) pintarArchivo();
+  cargarArchivo();
 }
 
 // ── INIT COMBUSTIBLE ─────────────────────────────────────────
