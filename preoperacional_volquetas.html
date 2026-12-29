@@ -2069,7 +2069,8 @@ async function pinSubmit() {
 
 // ── DOCUMENTOS POR PLACA ─────────────────────────────────────
 /* Los PDF que se cargan en Vehículos Carga del tablero, una carpeta por
-   placa. Solo consulta. El servidor pide el PIN con el que se ingresó. */
+   placa. Solo consulta. Los pide al servicio de Vehículos, igual que el
+   tablero, y de la respuesta solo guarda placa, categoría y documentos. */
 let archPlacas = null, archAbierta = '', archCargando = false;
 
 function archEsc(t) { return String(t == null ? '' : t).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';'); }
@@ -2136,11 +2137,14 @@ async function cargarArchivo() {
   if (!archPlacas) archMensaje('Cargando documentos…');
   const ctl = new AbortController(), reloj = setTimeout(() => ctl.abort(), 30000);
   try {
-    const r = await fetch(PREOP_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ tipo: 'documentos', pin: pinValue }), signal: ctl.signal });
+    const r = await fetch(VEH_CAT_URL.split('?')[0], { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ accion: 'listarVehiculos' }), signal: ctl.signal });
     const d = await r.json();
-    if (!d || !d.ok) throw new Error('servidor');
-    archPlacas = d.placas;
+    if (!d || !d.success) throw new Error('servidor');
+    archPlacas = (d.vehiculos || []).map(v => ({
+      placa: v.placa, categoria: v.categoria,
+      documentos: (d.documentos || []).filter(x => placaNorm(x.placa) === placaNorm(v.placa))
+    }));
     pintarArchivo();
   } catch (e) {
     if (!archPlacas) archMensaje(e.message === 'servidor'
