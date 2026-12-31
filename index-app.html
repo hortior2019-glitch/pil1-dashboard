@@ -56951,7 +56951,7 @@ function frhLista(){
     salida.push({ id:e.id, clase: e.categoria === 'disciplinario' ? 'dis' : e.categoria === 'permiso' ? (e.tipo === 'Solicitud de vacaciones' ? 'vac' : FRH_AUS.indexOf(e.tipo) > -1 ? 'aus' : 'per') : FRH_CLASES.sal.tipos.indexOf(e.tipo) > -1 ? 'sal' : 'gh', tipo:e.tipo, formato:e.formato || '', puntos:e.puntos || [], salida:e.salida, persona:e.persona,
                   nombre:e.nombre, desde:e.desde, hasta:e.hasta || e.desde, nota:e.nota, quien:e.quien, evento:true,
                   num:e.consecutivo || '', nro:e.nro || 0, apertura:e.apertura || null, fin:e['final'] || null, estado:e.estado || '', adjuntos:e.adjuntos || [], registrado:e.registrado, cerrado:e.cerrado, cerro:e.cerro,
-                  flujo:e.flujo, ficha:e.ficha, falta:e.falta || [], solicitud:e.solicitud, pendiente:e.pendiente, decision:e.decision, viejaDecision:e.viejaDecision,
+                  flujo:e.flujo, ficha:e.ficha, falta:e.falta || [], solicitud:e.solicitud, redir:e.redir || null, redirigido:e.redirigido || [], negadas:e.negadas || [], pendiente:e.pendiente, decision:e.decision, viejaDecision:e.viejaDecision,
                   emitidos:e.emitidos || [], citacion:e.citacion, actas:e.actas || [], actaLista:e.actaLista, aprobado:e.aprobado, documento:e.documento, firmasDoc:e.firmasDoc, correos:e.correos || [], plazos:e.plazos || null, diligenciaMin:e.diligenciaMin || '' });
   });
   return salida.sort(function(a, b){ return a.desde < b.desde ? -1 : a.desde > b.desde ? 1 : String(a.nombre).localeCompare(String(b.nombre), 'es'); });
@@ -57326,7 +57326,8 @@ function frcJefesDe(e){
   var s = e.solicitud, f = e.ficha || {};
   return s ? s.jefes || [{ u:s.superior, de:s.de, motivo:s.motivo }] : (f.superiores || (f.superior ? [f.superior] : [])).map(function(u){ return { u:u }; });
 }
-function frcFaltan(e){ return e.pendiente ? frcJefesDe(e).filter(function(j){ return !j.resultado; }) : []; }
+/* Si hay una redirección en espera, se decide primero esa. */
+function frcFaltan(e){ return e.redir || e.pendiente ? (e.redir ? e.redir.jefes : frcJefesDe(e)).filter(function(j){ return !j.resultado; }) : []; }
 function frcMio(e){ var u = frhUsuario(); return frcFaltan(e).filter(function(j){ return j.u === u; })[0] || null; }
 function frcNombres(l){ return l.map(function(j){ return frcJefe(j.u); }).join(', ').replace(/, ([^,]*)$/, ' y $1'); }
 /* Recursos Humanos escoge uno o varios. A Gerencia solo se llega por escalado. */
@@ -57335,6 +57336,8 @@ function frcSupOps(marcados, sin){
     return '<label><input type="checkbox" value="' + u + '"' + (marcados.indexOf(u) > -1 ? ' checked' : '') + '>' + FRH_JEFES[u] + '</label>'; }).join('') + '</div>';
 }
 function frcSupLeer(c){ return [].map.call(c.querySelectorAll('.frc-ops input:checked'), function(x){ return x.value; }); }
+/* Dia y hora en que se genero el caso. */
+function frcGenerado(e){ var x = String(e.registrado || ''), h = x.match(/\b\d{1,2}:\d{2}/); return x ? frcDia(x) + (h ? ', ' + ('0' + h[0]).slice(-5) : '') : ''; }
 function frcDia(x){ return x ? esc(fechaCorta(String(x).slice(0, 10))) : ''; }
 var FRC_DEC = { APROBADO:'Aprobado', COMENTARIOS:'Aprobado con comentarios', RECHAZADO:'Rechazado' };
 var FRC_CAUSA = { comun:'Causa común', laboral:'Causa laboral', medico:'Causa médica', na:'Causa: no aplica' };
@@ -57342,6 +57345,7 @@ var FRC_CAUSA = { comun:'Causa común', laboral:'Causa laboral', medico:'Causa m
 function frcVa(e){
   if(e.estado === 'CERRADO') return 'Cerrado';
   if(frcListo(e)) return 'Completo';
+  if(e.redir) return 'Redirección a ' + e.redir.a + ': espera a ' + frcNombres(frcFaltan(e));
   if(e.pendiente) return 'Espera a ' + frcNombres(frcFaltan(e));
   if(e.flujo === 'descargos' && e.decision && !e.aprobado) return 'Devuelto a Recursos Humanos';
   return e.falta.length ? 'Falta ' + e.falta[0] : 'Listo para cerrar';
@@ -57366,7 +57370,7 @@ var FRC_SEM = { base:30, amarillo:7, rojo:15, cerca:7 };
 function frcSem(e){
   if(e.estado !== 'ABIERTO' || frcListo(e)) return null;
   var dif = function(a, b){ return Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 864e5); };
-  var p = frcPlazo(e), ini = String((e.ficha || {}).recibido || e.registrado || '').slice(0, 10);
+  var p = frcPlazo(e), ini = String(((e.redirigido || [])[(e.redirigido || []).length - 1] || {}).fecha || (e.ficha || {}).recibido || e.registrado || '').slice(0, 10);
   if(!/^\d{4}-\d{2}-\d{2}$/.test(ini)) return null;
   var d = Math.max(0, dif(ini, isoDe(new Date()))), f = e.ficha || {}, urge = f.modalidad === 'inesperado' || f.causa === 'medico';
   var total = ((e.flujo === 'permiso' || frcAus(e)) && !e.decision && !urge && !(p && p.dias <= FRC_SEM.cerca)) || !p ? FRC_SEM.base : Math.max(1, dif(ini, p.fecha)), x = d * FRC_SEM.base / total;
@@ -57423,6 +57427,21 @@ var FRC_TRAZO = { escala:'<path d="M12 20V5M5.5 11.5L12 5l6.5 6.5"/>', abre:'<pa
 function frcIcono(k){ return '<svg viewBox="0 0 24 24" aria-hidden="true">' + FRC_TRAZO[k] + '</svg>'; }
 /* Recorrido del caso, según su protocolo: qué es cada paso, quién lo hace y qué correo sale solo. */
 function frcPasos(e){
+  var p = frcPasosBase(e), va = p[p.va], RH = 'Recursos Humanos', cambios = [];
+  /* Las redirecciones van después del primer paso, en orden. */
+  (e.redirigido || []).forEach(function(r, i){ cambios.push({ k:'giro-' + i, i:'enviar', corto:'Redireccionado', txt:'Redireccionado a ' + esc(r.a), quien:RH, ok:true, cuando:r.fecha, dato:'Era ' + esc(r.de) + '. Aprobado el ' + frcDia(r.fecha), des:'', obs:[['Motivo', r.motivo]], correos:[] }); });
+  (e.negadas || []).forEach(function(r, i){ cambios.push({ k:'negada-' + i, i:'enviar', corto:'Redirección', txt:'Redirección a ' + esc(r.a), quien:frcJefe(r.quien), ok:true, no:true, cuando:r.fecha, dato:'Denegada el ' + frcDia(r.fecha), des:'', obs:[['Motivo', r.motivo], ['Observaciones de ' + esc(frcJefe(r.quien)), r.comentario]], correos:[] }); });
+  cambios.sort(function(a, b){ return a.cuando < b.cuando ? -1 : a.cuando > b.cuando ? 1 : 0; });
+  if(e.redir){
+    va = { k:'redir', i:'enviar', corto:'Redirección', txt:'Redirección a ' + esc(e.redir.a), quien:frcNombres(e.redir.jefes), ok:false, espera:true, dato:'Pedida el ' + frcDia(e.redir.fecha), des:'', obs:[['Motivo', e.redir.razon]].concat(e.redir.de ? [['Escalado por ' + esc(frcJefe(e.redir.de)), e.redir.motivo]] : []),
+      correos:frcAvisos(e).filter(function(c){ return c.rol === 'superior' && c.error; }).slice(-1).map(function(c){ return { a:frcNombres(e.redir.jefes), c:c }; }) };
+    cambios.push(va);
+  }
+  p.splice.apply(p, [1, 0].concat(cambios));
+  p.va = p.indexOf(va);
+  return p;
+}
+function frcPasosBase(e){
   var cerrado = e.estado === 'CERRADO', seg = frcSeg(e), f = e.ficha, dec = e.decision, desc = e.flujo === 'descargos', RH = 'Recursos Humanos';
   var fecha = function(l){ return l.length ? 'Hecho el ' + frcDia(l[l.length - 1].fecha) : ''; };
   var jefes = frcJefesDe(e), sup = f ? frcNombres(jefes) : '', varios = jefes.length > 1;
@@ -57431,7 +57450,7 @@ function frcPasos(e){
     return { a:c ? c.a.map(function(x){ return x.nombre; }).join(' y ') : a, c:c };
   };
   var titulado = function(t){ var c = correo('emitido', { test:function(x){ return x.slice(-t.length) === t; } }, ''); return c.c ? [c] : []; };
-  var p = [{ k:'crear', i:'caso', corto:'Caso', txt:'Datos del caso', quien:f && f.directo ? frcJefe(f.directo) : RH, ok:true, dato:'Creado el ' + frcDia(e.registrado), des:'',
+  var p = [{ k:'crear', i:'caso', corto:'Caso', txt:'Datos del caso', quien:f && f.directo ? frcJefe(f.directo) : RH, ok:true, dato:'Generado el ' + frcGenerado(e), des:'',
     correos:(!f ? [] : desc ? [correo('lider', /recibida/, f.lider)] : e.persona ? [correo('empleado', /recibida|autorizado$/, e.nombre)] : [])
       .concat(e.apertura ? [correo('apertura', null, e.apertura.segundo)] : []).concat(frcAvisos(e).filter(function(c){ return c.rol === 'estado' && c.error; }).map(function(c){ return { a:'los jefes', c:c }; })) }];
   var decision = { k:'decision', i:'decision', corto:'Decisión', txt:varios ? 'Decisión de los superiores' : 'Decisión del superior', quien:sup, ok:!!dec && (e.aprobado || !desc), no:!!dec && dec.resultado === 'RECHAZADO', espera:e.pendiente,
@@ -57484,7 +57503,7 @@ function frcPasos(e){
     for(var i = 0; i < Math.max(FRH_MINIMO, seg.length); i++)
       p.push({ k:'seg-' + i, i:'camara', momento:'seguimiento', grupo:seg[i] ? seg[i].id : '', adj:seg[i] ? seg[i].todos : [], corto:'Seguimiento ' + (i + 1), txt:'Seguimiento ' + (i + 1), quien:RH, ok:!!seg[i], dato:seg[i] ? 'Hecho el ' + frcDia(seg[i].fecha) : '', des:'Adjunte las capturas o documentos del avance.', correos:[] });
   } else if(e.flujo === 'registro'){
-    p.push.apply(p, mas);
+    p.push.apply(p, (f.redirigido ? decide : []).concat(mas));
     p.push({ k:'soporte', i:'clip', momento:'caso', adj:frcDe(e, 'caso'), corto:'Soporte', txt:'Soporte', quien:RH, ok:!!frcDe(e, 'caso').length, dato:fecha(frcDe(e, 'caso')), des:FRH_SOPORTE[e.formato] || '', correos:[] });
   } else if(e.flujo === 'lista'){
     p.push.apply(p, mas);
@@ -57547,7 +57566,7 @@ function frcBandeja(){
   var l = frcPorDecidir();
   return '<section class="frc-bandeja"><h5>Esperan su decisión (' + l.length + ')</h5>' + (l.length ? '<div>' + l.map(function(e){
     return '<button type="button" class="' + frcSemClase(e).trim() + '" data-frh-caso="' + esc(e.id) + '">' + frhAvatar(e, true) + '<span><b>' + esc(e.nombre) + '</b>' + esc(e.tipo) +
-      '<small>' + frhNum(e) + ' · ' + (frcPorFirmar(e) ? 'Falta su firma' : esc(e.solicitud.objeto) + (frcMio(e).de ? ' · Escalado por ' + esc(frcJefe(frcMio(e).de)) : '')) + '</small>' + frcSemTxt(e) + frcPlazoTxt(e) + '</span><em>Revisar</em></button>';
+      '<small>' + frhNum(e) + ' · ' + (frcPorFirmar(e) ? 'Falta su firma' : esc((e.redir || e.solicitud).objeto) + (frcMio(e).de ? ' · Escalado por ' + esc(frcJefe(frcMio(e).de)) : '')) + '</small>' + frcSemTxt(e) + frcPlazoTxt(e) + '</span><em>Revisar</em></button>';
   }).join('') + '</div>' : '<p>No tiene casos por decidir.</p>') + '</section>';
 }
 /* Comprime si hace falta y sube un archivo; el resto de los datos va en cuerpo. */
@@ -57718,16 +57737,17 @@ function frcPanel(e, p, pasos){
     if(!e.fin) h = primero(e.decision ? p.k : f.directo ? 'crear' : 'decision');
     else h = filas(frcDe(e, 'documento').filter(function(x){ return x.nota === e.fin.titulo; }).slice(-1)) + frcApertura(e, true);
   }
-  else if(p.k === 'decision'){
-    var mia = !!frcMio(e), jf = frcJefesDe(e), varios = jf.length > 1 && e.solicitud;
+  else if(p.k === 'decision' || p.k === 'redir'){
+    var rd = p.k === 'redir', mia = !!frcMio(e) && rd === !!e.redir, jf = rd ? e.redir.jefes : frcJefesDe(e), varios = jf.length > 1 && (rd || e.solicitud);
+    if(rd) dec = null;
     if(varios) h += (dec ? '<p class="frc-me">Resultado: <b>' + FRC_DEC[dec.resultado] + '</b></p>' : '') + jf.map(function(j){
       return '<div class="frc-dec ' + (j.resultado || 'espera').toLowerCase() + '"><b>' + esc(frcJefe(j.u)) + '</b>: ' + (j.resultado ? FRC_DEC[j.resultado].toLowerCase() + ', ' + frcDia(j.fecha) : 'sin responder') + (j.comentario ? '<p>' + esc(j.comentario) + '</p>' : '') + '</div>'; }).join('');
     else if(dec) h += '<div class="frc-dec ' + dec.resultado.toLowerCase() + '"><b>' + FRC_DEC[dec.resultado] + '</b> por ' + esc(frcJefe(dec.quien)) + ', ' + frcDia(dec.fecha) + (dec.comentario ? '<p>' + esc(dec.comentario) + '</p>' : '') + '</div>';
     if(mia) h += filas(frcDe(e, 'caso')) + (e.actas || []).map(frcActaVer).join('') + '<div id="frc-decide">' +
-      frcTejas('frc-res', [['APROBADO', 'Aprobar', 'ok', 'bien'], ['COMENTARIOS', 'Aprobar con comentarios', 'nota', 'ojo'], ['RECHAZADO', 'Rechazar', 'no', 'mal']].concat(jf.some(function(j){ return j.u === 'gerencia'; }) ? [] : [['ESCALAR', 'Escalar a Gerencia', 'escala']]), 'Decisión') +
+      frcTejas('frc-res', [['APROBADO', 'Aprobar', 'ok', 'bien'], ['COMENTARIOS', rd ? 'Aprobar con observaciones' : 'Aprobar con comentarios', 'nota', 'ojo'], ['RECHAZADO', rd ? 'Denegar' : 'Rechazar', 'no', 'mal']].concat(jf.some(function(j){ return j.u === 'gerencia'; }) ? [] : [['ESCALAR', 'Escalar a Gerencia', 'escala']]), 'Decisión') +
       '<div id="frc-comcaja" hidden><label for="frc-com" id="frc-com-l">Comentarios</label><textarea id="frc-com" rows="3" maxlength="1500"></textarea><div id="frc-pidecaja" hidden><div id="frc-pides"></div><button type="button" class="frc-b frc-mas" id="frc-pide-mas">+ Pedir algo a Recursos Humanos</button></div></div>' +
       '<button type="button" class="frc-b si frc-gran" id="frc-decidir">Enviar decisión</button></div>';
-    else if(e.pendiente) h += varios ? '' : espera(frcNombres(jf));
+    else if(rd || e.pendiente) h += varios ? '' : espera(frcNombres(jf));
     else if(desc && !e.actaLista) h += mueve ? primero(e.citacion ? 'acta' : 'citacion') : '';
     else if(mueve && desc && (!dec || e.viejaDecision)) h += jefes('Enviar al superior');
     else if(mueve && desc && !e.aprobado) h += '<div class="frc-tejas n2">' + '<button type="button" data-frc-nueva="acta">' + frcIcono('lapiz') + '<span>Corregir el acta</span></button><button type="button" data-frc-nueva="libre">' + frcIcono('nota') + '<span>Abrir versión libre</span></button></div>';
@@ -57786,6 +57806,11 @@ function frcPanel(e, p, pasos){
     else if(!mueve) h = espera(p.quien);
     else h = '<p class="frc-me">La persona queda inactiva en Colaboradores y sin turnos desde el ' + frcDia(e.desde) + '.</p><button type="button" class="frc-b si frc-gran" id="frc-baja">Sacar de la programación</button>';
   }
+  else if(p.k === 'redirigir'){
+    h = '<div class="frc-form"><label for="frc-rd-a">Pasa de ' + esc(e.tipo) + ' a</label><select id="frc-rd-a"><option value="">Elija</option>' + FRC_REDIR.filter(function(t){ return t !== e.tipo; }).map(function(t){ return '<option>' + esc(t) + '</option>'; }).join('') + '</select>' +
+      '<label for="frc-rd-m">Motivo</label><textarea id="frc-rd-m" rows="3" maxlength="1500"></textarea><label id="frc-rd-l">Superiores que deciden (uno o varios)</label><div id="frc-rd-s" role="group" aria-labelledby="frc-rd-l">' + frcSupOps((f.superiores || []).filter(function(u){ return u !== 'gerencia'; })) + '</div>' +
+      '<button type="button" class="frc-b si" id="frc-rd-si">Enviar al superior</button></div>';
+  }
   else if(p.k === 'excepcion'){
     h = '<div class="frc-form">' + frcTejas('frc-at', [['extra', 'Seguimiento', 'camara'], ['adicional', 'Adjunto', 'clip'], ['emitir', 'Documento', 'hoja']], 'Qué va a agregar', 'extra') +
       '<label for="frc-at-nombre">Nombre del paso</label><input type="text" id="frc-at-nombre" maxlength="80"><label for="frc-at-obs">Motivo de la excepción</label><textarea id="frc-at-obs" rows="2" maxlength="1500"></textarea>' +
@@ -57819,8 +57844,12 @@ function frcPanel(e, p, pasos){
     '<div class="frh-err" id="frc-err" role="alert"></div>' + (p.k === 'crear' && !abierto ? '' : frcCorreosDe(e, p)) + '</section>';
 }
 var FRC_NUEVA = null, FRC_RECITA = '', FRC_EDITA = '';
+/* Las clases entre las que se puede mover un caso. Las mismas de PER_REDIR en el servicio. */
+var FRC_REDIR = ['Ausencia', 'Otra ausencia', 'Permiso remunerado', 'Permiso no remunerado', 'Incapacidad', 'Licencia de luto', 'Licencia de maternidad', 'Licencia de paternidad', 'Licencia por calamidad doméstica'];
+function frcRedirige(e){ return e.estado === 'ABIERTO' && !!e.ficha && !e.redir && frhCrea() && FRC_REDIR.indexOf(e.tipo) > -1; }
 function frcElegido(e, pasos){
   if(FRC_PASO === 'ninguno') return { k:'ninguno' };            /* se recogió con otro clic */
+  if(FRC_PASO === 'redirigir' && frcRedirige(e)) return { k:'redirigir', txt:'Redireccionar el caso', quien:'Recursos Humanos', dato:'', des:'El caso sigue como está hasta que el superior apruebe.', correos:[] };
   if(FRC_PASO === 'excepcion' && e.estado === 'ABIERTO' && e.aprobado && frhCrea()) return { k:'excepcion', txt:'Agregar un paso por excepción', quien:'Recursos Humanos', dato:'', des:'Queda marcado como excepción en el flujo.', correos:[] };
   return pasos.filter(function(x){ return x.k === FRC_PASO; })[0] || pasos[pasos.va] || pasos[pasos.length - 1];
 }
@@ -57830,12 +57859,14 @@ function frcPintar(mensaje){
   if(!e){ frcCerrarVentana(); return; }
   var abierto = e.estado === 'ABIERTO', f = e.ficha || {}, pasos = frcPasos(e), sel = frcElegido(e, pasos);
   $p('frc-caja').innerHTML = '<div class="frc-cab' + frcSemClase(e) + '">' + frhAvatar(e, true) + '<div><h4 id="frc-tit">' + esc(e.tipo) + '</h4>' +
-      '<div class="frc-me">' + (e.formato ? esc(frhActa(e)) + ' · ' : '') + (e.num ? 'Caso ' + esc(e.num) + ' · ' : '') + esc(e.nombre) + (e.nota ? '<br>' + esc(e.nota) : '') + '</div>' +
+      '<div class="frc-me">' + (e.formato ? esc(frhActa(e)) + ' · ' : '') + (e.num ? 'Caso ' + esc(e.num) + ' · ' : '') + esc(e.nombre) + (e.registrado ? '<br>Generado el ' + frcGenerado(e) : '') + (e.nota ? '<br>' + esc(e.nota) : '') + '</div>' +
       frcSemTxt(e) + frcPlazoTxt(e, true) + (f.tarde ? '<span class="frh-tarde">Pedido con menos de 30 días</span>' : '') + (e.citacion && e.citacion.tarde && abierto ? '<span class="frh-tarde">Diligencia fuera de plazo</span>' : '') + frhMarcaTarde(e) + '</div>' +
       '<button type="button" class="frc-x" id="frc-no" aria-label="Cerrar la ventana">' + frcIcono('no') + '</button></div>' +
     frcFlujo(pasos, sel, sel.k === 'ninguno' ? '' : frcPanel(e, sel, pasos)) +
     (abierto && f.superior && e.aprobado && frhCrea() ? '<button type="button" class="frc-exc" data-frc-paso="excepcion" aria-expanded="' + (sel.k === 'excepcion') + '">' + frcIcono('mas') + 'Agregar un paso por excepción</button>' : '') +
-    (sel.k === 'excepcion' ? frcPanel(e, sel, pasos) : '');
+    (sel.k === 'excepcion' ? frcPanel(e, sel, pasos) : '') +
+    (frcRedirige(e) ? '<button type="button" class="frc-exc" data-frc-paso="redirigir" aria-expanded="' + (sel.k === 'redirigir') + '">' + frcIcono('enviar') + 'Redireccionar el caso</button>' : '') +
+    (sel.k === 'redirigir' ? frcPanel(e, sel, pasos) : '');
   if(mensaje) $p('frc-err').textContent = mensaje;
   frcEnganchar(e);
 }
@@ -57867,11 +57898,19 @@ function frcEnganchar(e){
   caja.querySelectorAll('[data-frc-ver]').forEach(function(b){ b.onclick = function(){ frcVer(b.dataset.frcVer, b); }; });
   on('frc-doc', function(){ frdAbrir(e.id); });
   /* Decisión del superior */
-  caja.querySelectorAll('[name=frc-res]').forEach(function(r){ r.onchange = function(){ var v = marcada('frc-res'); $p('frc-comcaja').hidden = v === 'APROBADO'; $p('frc-com-l').textContent = v === 'ESCALAR' ? 'Motivo para escalar' : 'Comentarios'; $p('frc-decidir').textContent = v === 'ESCALAR' ? 'Escalar a Gerencia' : 'Enviar decisión'; $p('frc-pidecaja').hidden = v !== 'COMENTARIOS'; $p('frc-err').textContent = ''; }; });
+  caja.querySelectorAll('[name=frc-res]').forEach(function(r){ r.onchange = function(){ var v = marcada('frc-res'); $p('frc-comcaja').hidden = v === 'APROBADO'; $p('frc-com-l').textContent = v === 'ESCALAR' ? 'Motivo para escalar' : e.redir ? 'Observaciones' : 'Comentarios'; $p('frc-decidir').textContent = v === 'ESCALAR' ? 'Escalar a Gerencia' : 'Enviar decisión'; $p('frc-pidecaja').hidden = v !== 'COMENTARIOS'; $p('frc-err').textContent = ''; }; });
   on('frc-pide-mas', function(){
     var m = frcPidoNuevo($p('frc-pides'), this);
     if(m) return err(m);
     FRC_SUCIO = true;
+  });
+  on('frc-rd-si', function(){
+    var a = $p('frc-rd-a').value, m = $p('frc-rd-m').value.trim(), l = frcSupLeer($p('frc-rd-s'));
+    if(!a) return err('Elija a qué clase pasa el caso.');
+    if(!m) return err('Escriba el motivo de la redirección.');
+    if(!l.length) return err('Elija al menos un superior que decida.');
+    if(!confirm('¿Pedir que el caso pase de ' + e.tipo + ' a ' + a + '?')) return;
+    mandar(this, { accion:'perCasoRedirigir', a:a, motivo:m, superiores:l });
   });
   on('frc-decidir', function(){
     var v = marcada('frc-res'), c = $p('frc-com').value.trim();
@@ -57884,7 +57923,7 @@ function frcEnganchar(e){
     if(v !== 'APROBADO' && !c) return err('Escriba los comentarios de la decisión.');
     var pasos = v !== 'COMENTARIOS' ? [] : frcPidoLeer(caja);
     if(pasos.some(function(p){ return !p.nombre; })) return err('Escriba el nombre de cada paso.');
-    if(!confirm('¿Enviar la decisión: ' + FRC_DEC[v].toLowerCase() + (pasos.length ? ', con ' + pasos.length + (pasos.length === 1 ? ' paso' : ' pasos') + ' para Recursos Humanos' : '') + '? No se podrá cambiar.')) return;
+    if(!confirm('¿Enviar la decisión: ' + (e.redir ? { APROBADO:'redirección aprobada', COMENTARIOS:'redirección aprobada con observaciones', RECHAZADO:'redirección denegada' }[v] : FRC_DEC[v].toLowerCase()) + (pasos.length ? ', con ' + pasos.length + (pasos.length === 1 ? ' paso' : ' pasos') + ' para Recursos Humanos' : '') + '? No se podrá cambiar.')) return;
     mandar(this, { accion:'perCasoDecidir', resultado:v, comentario:c, pasos:pasos });
   });
   /* Capturas y archivos de un paso */
@@ -58029,7 +58068,7 @@ function frcHacer(boton, tarea){
     FRC_NUEVA = null; FRC_RECITA = ''; FRC_EDITA = '';
     /* Si con esto el paso quedó hecho, se muestra el que sigue. */
     var ya = frhLista().filter(function(x){ return x.id === FRH.caso && x.estado; })[0], p = ya && frcPasos(ya).filter(function(x){ return x.k === viendo.k; })[0];
-    if(viendo.k === 'excepcion' || (p && p.ok && !viendo.ok && frhCrea())) FRC_PASO = ''; else FRC_PASO = viendo.k;
+    if(viendo.k === 'excepcion' || viendo.k === 'redirigir' || viendo.k === 'redir' || (p && p.ok && !viendo.ok && frhCrea())) FRC_PASO = ''; else FRC_PASO = viendo.k;
     frcPintar(d.aviso); frhRepintar(); frcMira();
   }).catch(function(er){
     FRH.guardando = false;
