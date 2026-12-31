@@ -10090,6 +10090,15 @@ html[data-ventas] body{background:
   #panel-personal .per-btn{min-height:40px;padding:10px 16px}
   #panel-personal .per-barra .per-btn{flex:1}
 }
+#panel-personal .per-grupos{display:flex;gap:4px;margin-bottom:12px;padding:4px;background:#eaf1ec;border-radius:10px;width:max-content;max-width:100%}
+#panel-personal .per-grupos button{border:0;background:none;padding:9px 14px;min-height:40px;border-radius:7px;font:600 13px 'Source Sans 3',sans-serif;color:var(--ink-m);cursor:pointer;white-space:nowrap}
+#panel-personal .per-grupos button b{margin-left:6px;font-variant-numeric:tabular-nums;color:var(--ink-l)}
+#panel-personal .per-grupos button.on{background:#1c5636;color:#fff}
+#panel-personal .per-grupos button.on b{color:#fff}
+#panel-personal .per-grupos button:focus-visible{outline:2px solid #1c5636;outline-offset:2px}
+#panel-personal .per-area-et.contra{background:#fbeecb;color:#6b4a00;margin-right:5px}
+@media(max-width:700px){#panel-personal .per-grupos{display:grid;grid-template-columns:1fr 1fr;width:auto}
+  #panel-personal .per-barra #per-vinc{flex:1 1 100%;min-width:0;max-width:100%}}
 #panel-personal .per-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(258px,1fr));gap:14px}
 #panel-personal .per-ficha{
   border:1px solid var(--rule);background:var(--white);border-left:5px solid var(--green,#1c5636);
@@ -10662,7 +10671,7 @@ html[data-ventas] body{background:
   font-family:'Playfair Display',serif;font-size:clamp(24px,3.2vw,36px);font-weight:700;color:#fff;line-height:1.1;
 }
 #panel-personal.per-sin-quincena #ar-quincena,
-#panel-personal.per-sin-docs :is(#per-nuevo,#per-cargo,[data-per-editar],[data-per-foto],[data-per-docs]),
+#panel-personal.per-sin-docs :is(#per-nuevo,#per-cargo,#per-grupos,#per-vinc,[data-per-editar],[data-per-foto],[data-per-docs]),
 #panel-personal.per-sin-horas :is(#ar-nueva,[data-ar-mover],[data-ar-editar],[data-ar-modificar],[data-ar-borrar],[data-ajustar],[data-agregar],#mes-agregar,[data-base],[data-rehacer],[data-repetir],[data-per-nov],[data-per-mover]){display:none!important}
 #panel-personal .pac-cab{margin-bottom:14px}
 #panel-personal .pac-tit{font-family:'Playfair Display',serif;font-size:22px;font-weight:700;color:var(--ink)}
@@ -12141,9 +12150,11 @@ html[data-ventas] body{background:
   </div>
 
   <div id="per-vista-gente" style="display:none">
+  <div class="per-grupos" id="per-grupos" role="group" aria-label="Grupo de colaboradores"></div>
   <div class="per-barra">
     <input type="search" id="per-buscar" placeholder="Buscar por nombre, cargo o área">
     <select id="per-cargo"><option value="">Todos los cargos</option></select>
+    <select id="per-vinc" aria-label="Vinculación"></select>
     <label class="per-chk"><input type="checkbox" id="per-inactivos"> Ver inactivos</label>
     <button type="button" class="per-btn fuerte" id="per-nuevo">+ Nuevo</button>
   </div>
@@ -12336,6 +12347,19 @@ html[data-ventas] body{background:
     <input type="text" id="per-f-cargo" maxlength="60" list="per-cargos" placeholder="Operario, supervisor, conductor…">
     <datalist id="per-cargos"></datalist>
     <div class="per-ayuda">Lo que se escriba queda disponible para el siguiente.</div>
+
+    <label for="per-f-grupo">Grupo</label>
+    <select id="per-f-grupo"><option value="">Sin clasificar</option><option>Operario</option><option>Administrativo</option></select>
+
+    <label for="per-f-vinc">Vinculación</label>
+    <select id="per-f-vinc"><option value="">Sin clasificar</option><option value="Contrato de trabajo">Contrato de trabajo (directo con la empresa)</option><option>Contratista independiente</option></select>
+
+    <div id="per-f-clase-caja" style="display:none">
+      <label for="per-f-clase">Clase de contratista</label>
+      <input type="text" id="per-f-clase" maxlength="60" list="per-clases" placeholder="Elija o escriba una">
+      <datalist id="per-clases"></datalist>
+      <div class="per-ayuda">Lo que se escriba queda disponible para el siguiente.</div>
+    </div>
 
     <label>Área donde se desempeña (opcional)</label>
     <input type="text" id="per-f-area" maxlength="60" list="per-areas" placeholder="Un área del plano">
@@ -49998,6 +50022,36 @@ function cargosUsados(){
   return c.sort();
 }
 
+/* Operarios y administrativos; aparte, con qué vínculo trabaja cada quien. */
+var PER_GRUPO = '', PER_CONTRA = 'Contratista independiente', PER_DIRECTO = 'Contrato de trabajo';
+var PER_CLASES = ['Persona natural (prestación de servicios)', 'Trabajador de empresa contratista'];
+function perClases(){
+  var c = PER_CLASES.slice();
+  P.gente.forEach(function(p){ if(p.clase && c.indexOf(p.clase) < 0) c.push(p.clase); });
+  return c;
+}
+function perEsVinc(p, v){
+  return !v || (v === '-' ? !p.vinculacion : v.indexOf('c:') === 0 ? p.vinculacion === PER_CONTRA && p.clase === v.slice(2) : p.vinculacion === v);
+}
+function perClaseVer(){ $p('per-f-clase-caja').style.display = $p('per-f-vinc').value === PER_CONTRA ? '' : 'none'; }
+function pintarGrupos(base){
+  var n = function(g){ return base.filter(function(p){ return g === '-' ? !p.grupo : p.grupo === g; }).length; };
+  var ops = [['', 'Todos', base.length], ['Operario', 'Operarios', n('Operario')], ['Administrativo', 'Administrativos', n('Administrativo')]];
+  if(n('-') || PER_GRUPO === '-') ops.push(['-', 'Sin clasificar', n('-')]);
+  $p('per-grupos').innerHTML = ops.map(function(o){
+    return '<button type="button" data-grupo="' + o[0] + '" aria-pressed="' + (o[0] === PER_GRUPO) + '"' + (o[0] === PER_GRUPO ? ' class="on"' : '') + '>' + o[1] + '<b>' + o[2] + '</b></button>'; }).join('');
+  $p('per-grupos').querySelectorAll('button').forEach(function(b){ b.onclick = function(){
+    PER_GRUPO = b.dataset.grupo; pintar(); $p('per-grupos').querySelector('.on').focus(); }; });
+}
+function pintarVinc(){
+  var s = $p('per-vinc'), v = s.value;
+  var ops = [['', 'Toda vinculación'], [PER_DIRECTO, PER_DIRECTO], [PER_CONTRA, 'Contratistas: todos']]
+    .concat(perClases().filter(function(c){ return P.gente.some(function(p){ return p.clase === c; }); }).map(function(c){ return ['c:' + c, 'Contratistas: ' + c]; }), [['-', 'Sin clasificar']]);
+  var h = ops.map(function(o){ return '<option value="' + esc(o[0]) + '">' + esc(o[1]) + '</option>'; }).join('');
+  if(s.dataset.h !== h){ s.innerHTML = h; s.dataset.h = h; s.value = v; if(s.selectedIndex < 0) s.value = ''; }
+  return s.value;
+}
+
 function pintar(){
   var grid = $p('per-grid');
   if(!grid) return;
@@ -50027,16 +50081,22 @@ function pintar(){
 
   var conDocs = perPoder('docs');
   if(!conDocs) cargo = '';
+  var vinc = conDocs ? pintarVinc() : '';
   if($p('per-buscar')) $p('per-buscar').placeholder = conDocs ? 'Buscar por nombre, cargo o área' : 'Buscar por nombre';
   var lista = P.gente.filter(function(p){
     if(!verInactivos && p.activo === false) return false;
     if(cargo && String(p.cargo || '') !== cargo) return false;
+    if(!perEsVinc(p, vinc)) return false;
     if(q){
       var t = (conDocs ? p.nombre + ' ' + (p.cargo || '') + ' ' + areaDePersona(p) + ' ' + (p.cedula || '') : String(p.nombre)).toLowerCase();
       if(t.indexOf(q) < 0) return false;
     }
     return true;
   }).sort(function(a, b){ return String(a.nombre).localeCompare(String(b.nombre), 'es'); });
+  if(conDocs){
+    pintarGrupos(lista);
+    if(PER_GRUPO) lista = lista.filter(function(p){ return PER_GRUPO === '-' ? !p.grupo : p.grupo === PER_GRUPO; });
+  }
 
   var aviso = $p('per-aviso');
   if(aviso){
@@ -50045,7 +50105,7 @@ function pintar(){
       : (P.vacio ? 'El servicio contestó sin nadie: se muestra lo último guardado en este equipo.' : '');
   }
 
-  if(!lista.length){ grid.innerHTML = ''; return; }
+  if(!lista.length){ grid.innerHTML = conDocs && P.gente.length ? '<div class="per-vacio">Ningún colaborador coincide con estos filtros.</div>' : ''; return; }
 
   grid.innerHTML = lista.map(function(p){
     var nAct = P.asignaciones.filter(function(a){ return a.persona === p.clave; }).length;
@@ -50055,13 +50115,14 @@ function pintar(){
         '<div class="per-nom">' + esc(p.nombre) + '</div>' +
         (!conDocs ? '' :
         (p.cargo ? '<div class="per-cargo">' + esc(p.cargo) + '</div>' : '') +
+        (p.grupo || p.vinculacion ? '<div class="per-dato">' + [p.grupo, p.vinculacion === PER_CONTRA ? p.clase || p.vinculacion : p.vinculacion].filter(Boolean).map(esc).join(' · ') + '</div>' : '') +
         (p.cedula ? '<div class="per-dato">CC ' + esc(p.cedula) + '</div>' : '') +
         (p.telefono ? '<div class="per-dato">' + esc(p.telefono) + '</div>' : '') +
         (nAct ? '<div class="per-dato">' + nAct + (nAct === 1 ? ' actividad asignada' : ' actividades asignadas') + '</div>' : '') +
         (function(){
           var suya = areaDePersona(p);
           var deEquipo = !String(p.area || '').trim() && suya;
-          return '<span class="per-area-et' + (suya ? '' : ' sin') + '"' +
+          return (p.vinculacion === PER_CONTRA ? '<span class="per-area-et contra">Contratista</span>' : '') + '<span class="per-area-et' + (suya ? '' : ' sin') + '"' +
             (deEquipo ? ' title="Está en el equipo de esta área"' : '') + '>' +
             esc(suya || 'sin área') + '</span>';
         })() +
@@ -53284,6 +53345,11 @@ function abrirFormulario(persona, enfocarFoto){
   $p('per-f-nombre').value   = persona ? persona.nombre : '';
   $p('per-f-cedula').value   = persona ? (persona.cedula || '') : '';
   $p('per-f-cargo').value    = persona ? (persona.cargo || '') : '';
+  $p('per-f-grupo').value    = persona ? (persona.grupo || '') : '';
+  $p('per-f-vinc').value     = persona ? (persona.vinculacion || '') : '';
+  $p('per-f-clase').value    = persona ? (persona.clase || '') : '';
+  $p('per-clases').innerHTML = perClases().map(function(c){ return '<option value="' + esc(c) + '">'; }).join('');
+  perClaseVer();
   $p('per-f-area').value     = persona ? (persona.area || '') : '';
   $p('per-f-telefono').value = persona ? (persona.telefono || '') : '';
   $p('per-f-activo').value   = (persona && persona.activo === false) ? 'no' : 'si';
@@ -53310,7 +53376,8 @@ function guardarFormulario(){
   var cuerpo = { accion:'perGuardar', nombre: nombre,
     cedula: $p('per-f-cedula').value.trim(), cargo: $p('per-f-cargo').value.trim(),
     area: $p('per-f-area').value.trim(), telefono: $p('per-f-telefono').value.trim(),
-    activo: $p('per-f-activo').value === 'si' };
+    activo: $p('per-f-activo').value === 'si', grupo: $p('per-f-grupo').value, vinculacion: $p('per-f-vinc').value, clase: $p('per-f-clase').value.trim() };
+  if(cuerpo.vinculacion === PER_CONTRA && !cuerpo.clase){ err.textContent = 'Indique la clase de contratista.'; btn.disabled = false; btn.textContent = 'Guardar'; $p('per-f-clase').focus(); return; }
   if(EDITANDO) cuerpo.clave = EDITANDO.clave;
   if(FOTO_NUEVA) cuerpo.foto = FOTO_NUEVA;
 
@@ -53323,6 +53390,7 @@ function guardarFormulario(){
     var ingresa = !EDITANDO && p.activo !== false;
     cerrarFormulario();
     pintar();
+    if(p.grupo === undefined && (cuerpo.grupo || cuerpo.vinculacion)) alert('La clasificación no se guardó: falta publicar la nueva versión del servicio de Personal.');
     if(ingresa && docsFaltan(p.clave).length) abrirDocumentos(p);
     try { if(window.mapaPersonalActualizar) window.mapaPersonalActualizar(); } catch(e){}
   }).catch(function(e){
@@ -58876,7 +58944,8 @@ function movMostrarNuevos(raiz, cambio){
 
 function engancharPantalla(){
   if(!$p('per-grid')) return;
-  ['per-buscar','per-cargo','per-inactivos'].forEach(function(id){
+  $p('per-f-vinc').onchange = perClaseVer;
+  ['per-buscar','per-cargo','per-vinc','per-inactivos'].forEach(function(id){
     var e = $p(id);
     if(e) e.oninput = e.onchange = pintar;
   });
