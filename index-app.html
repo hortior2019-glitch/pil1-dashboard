@@ -57140,7 +57140,7 @@ function frhFormulario(){
   $p('frh-recibido').value = $p('frh-recibido').max = isoDe(new Date()); $p('frh-medio').value = '';
   $p('frh-gente').innerHTML = window.personalActivos().map(function(p){ return '<option value="' + esc(p.nombre) + '"></option>'; }).join('');
   frhClase();
-  $p('frh-modal').classList.add('open');
+  FRH_SUCIO = false; $p('frh-modal').classList.add('open');
 }
 function frhClase(){
   var c = FRH_CLASES[FRH.clase];
@@ -57497,9 +57497,11 @@ async function frcCrear(cuerpo, files, avisar){
 }
 var FRC_SUCIO = false;
 function frcAbrir(id){ FRH.caso = id; FRC_PASO = ''; FRC_NUEVA = null; FRC_RECITA = ''; FRC_EDITA = ''; frcPintar(); $p('frc-modal').classList.add('open'); $p('frc-modal').scrollTop = 0; }
-function frcCerrarVentana(){
+/* Un clic por fuera pregunta siempre que haya algo por llenar; la X y Escape, solo si ya se escribió algo. */
+var FRC_SALIR = '¿Desea salir? La información que no haya guardado se perderá.';
+function frcCerrarVentana(fuera){
   if(FRH.guardando || !$p('frc-modal').classList.contains('open')) return;
-  if(FRC_SUCIO && !confirm('Hay cambios sin guardar. ¿Salir sin guardarlos?')) return;
+  if((FRC_SUCIO || (fuera === true && $p('frc-caja').querySelector('input,textarea,select,canvas'))) && !confirm(FRC_SALIR)) return;
   FRC_SUCIO = false; $p('frc-modal').classList.remove('open'); FRH.caso = '';
 }
 /* El último intento de cada aviso. */
@@ -57779,7 +57781,7 @@ function frcEnganchar(e){
   var mandar = function(b, o, seg){ frcHacer(b, function(){ return pedir(Object.assign({ token:_authToken || '', id:e.id }, o), seg || 180); }); };
   var marcada = function(n){ var x = caja.querySelector('[name="' + n + '"]:checked'); return x ? x.value : ''; };
   var subir = function(b, o, l){ frcHacer(b, function(){ return frcSubirTodas(Object.assign({ accion:'perCasoAdjuntar', id:e.id }, o), l, function(t){ b.textContent = t; }); }); };
-  caja.oninput = function(ev){ if(ev.target.matches('textarea,input[type=text],input[type=email]')) FRC_SUCIO = true; };
+  caja.oninput = function(ev){ if(ev.target.matches('textarea,select,input:not([type=file])')) FRC_SUCIO = true; };
   on('frc-no', frcCerrarVentana);
   frcFotosUsar(caja);
   caja.querySelectorAll('[data-frc-paso]').forEach(function(b){ b.onclick = function(){ frcIrA(b.dataset.frcPaso); }; });
@@ -57930,7 +57932,7 @@ function frcLienzo(cv){
   cx.lineWidth = 5; cx.lineCap = cx.lineJoin = 'round'; cx.strokeStyle = '#0d2b4e';
   var pos = function(ev){ var q = cv.getBoundingClientRect(); return [(ev.clientX - q.left) * cv.width / q.width, (ev.clientY - q.top) * cv.height / q.height]; };
   cv.onpointerdown = function(ev){ abajo = true; try { cv.setPointerCapture(ev.pointerId); } catch(x){} var q = pos(ev); cx.beginPath(); cx.moveTo(q[0], q[1]); ev.preventDefault(); };
-  cv.onpointermove = function(ev){ if(!abajo) return; var q = pos(ev); cx.lineTo(q[0], q[1]); cx.stroke(); n++; };
+  cv.onpointermove = function(ev){ if(!abajo) return; var q = pos(ev); cx.lineTo(q[0], q[1]); cx.stroke(); n++; if(cv.id === 'frc-cv') FRC_SUCIO = true; };
   cv.onpointerup = cv.onpointercancel = function(){ abajo = false; };
   return { limpiar:function(){ cx.clearRect(0, 0, cv.width, cv.height); n = 0; }, vacio:function(){ return n < 6; } };
 }
@@ -58163,6 +58165,8 @@ function frcVer(id, boton){
     .then(function(){ boton.disabled = false; boton.textContent = 'Abrir'; });
 }
 function frhCerrar(){ if(!FRH.guardando) $p('frh-modal').classList.remove('open'); }
+var FRH_SUCIO = false;
+function frhSalir(fuera){ if(!FRH.guardando && (!(FRH_SUCIO || fuera === true) || confirm(FRC_SALIR))) frhCerrar(); }
 function frhGuardar(){
   if(FRH.guardando) return;
   var c = FRH_CLASES[FRH.clase], err = $p('frh-err');
@@ -58754,13 +58758,14 @@ function engancharPantalla(){
   $p('frh-desde').addEventListener('input', frhAlerta); $p('frh-desde').addEventListener('change', frhAlerta);
   $p('frh-modalidad').addEventListener('change', frhAlerta); $p('frh-tipo').addEventListener('change', frhTipo);
   $p('frd-modal').addEventListener('keydown', function(ev){ if(ev.key === 'Escape') frdCerrar(); });
-  $p('frc-modal').addEventListener('click', function(ev){ if(ev.target === $p('frc-modal')) frcCerrarVentana(); });
+  $p('frc-modal').addEventListener('click', function(ev){ if(ev.target === $p('frc-modal')) frcCerrarVentana(true); });
   $p('frt-modal').addEventListener('keydown', function(ev){ if(ev.key === 'Escape') frtCerrar(); });
   $p('frc-modal').addEventListener('keydown', function(ev){ if(ev.key === 'Escape') frcCerrarVentana(); });
-  $p('frh-no').onclick = frhCerrar;
+  $p('frh-no').onclick = frhSalir;
+  ['input', 'change'].forEach(function(t){ $p('frh-modal').addEventListener(t, function(){ FRH_SUCIO = true; }); });
   $p('frh-si').onclick = frhGuardar;
-  $p('frh-modal').addEventListener('click', function(ev){ if(ev.target === $p('frh-modal')) frhCerrar(); });
-  $p('frh-modal').addEventListener('keydown', function(ev){ if(ev.key === 'Escape') frhCerrar(); });
+  $p('frh-modal').addEventListener('click', function(ev){ if(ev.target === $p('frh-modal')) frhSalir(true); });
+  $p('frh-modal').addEventListener('keydown', function(ev){ if(ev.key === 'Escape') frhSalir(); });
   $p('frh-desde').onchange = function(){ if($p('frh-hasta').value < this.value) $p('frh-hasta').value = this.value; };
   if($p('per-mover-modal')) $p('per-mover-modal').addEventListener('click', function(ev){
     if(ev.target !== $p('per-mover-modal')) return;
