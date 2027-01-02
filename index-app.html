@@ -1369,6 +1369,21 @@ tr.voz-foco{box-shadow:none;background:var(--gold-l);outline:2px solid var(--gol
 
 #panel-vehiculos .fl-scroll{overflow-x:auto}
 #panel-vehiculos .fl-tabla{width:100%;border-collapse:collapse;font-size:13px}
+#panel-vehiculos .fl-vint-cab{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+#panel-vehiculos .fl-vint-cab .cb-hist{min-height:40px;margin-left:0}
+.vint-fil{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:14px}
+.vint-fil label{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:600;color:#3f4642;min-width:0}
+.vint-fil input,.vint-fil select{width:100%;min-height:42px;padding:8px 10px;font:400 14px 'Source Sans 3',sans-serif;border:1px solid var(--rule);border-radius:6px;background:#fff;color:#15201a;box-sizing:border-box}
+.vint-res{font-size:15px;color:#3f4642;padding:4px 0 10px}
+.vint-fila{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid #eceeeb;font-size:14px;color:#15201a}
+.vint-fila > img{width:72px!important;height:72px!important;flex:0 0 72px}
+.vint-fila > div{flex:1;min-width:0}
+.vint-fila b,.vint-fila div span{display:block}
+.vint-fila b{font-size:16px;white-space:nowrap}
+.vint-fila div span{font-size:13px;color:#4a514d;margin-top:2px}
+.vint-fila a{display:inline-block;padding:8px 0;font-size:13px;font-weight:700;color:#1c5636}
+.vint-fila > .vint-der{flex:0 0 auto;text-align:right}
+.vint-mas{display:block;margin:14px auto;min-height:42px;padding:8px 20px;border:0;border-radius:6px;background:#1c5636;color:#fff;font:700 14px 'Source Sans 3',sans-serif;cursor:pointer}
 #panel-vehiculos .fl-vint-tot{font-size:15px;color:#3f4642;margin:0 0 12px}
 #panel-vehiculos .fl-vint-tot b{color:#15201a;font-variant-numeric:tabular-nums}
 #panel-vehiculos .fl-vint-det{margin-top:14px}
@@ -16979,7 +16994,8 @@ function _flVintHTML(){
   var pal = function(n){ return fmt(n) + (n === 1 ? ' palada' : ' paladas'); };
   var ult = lista.slice().sort(function(a, b){ return (b.fs + b.hs).localeCompare(a.fs + a.hs); }).slice(0, 15);
   return '<div class="fl-card">' +
-    '<div class="fl-tit">Viajes internos por vehículo</div>' +
+    '<div class="fl-tit fl-vint-cab"><span>Viajes internos por vehículo</span>' +
+      (_vintPre.length ? '<button type="button" class="cb-hist" onclick="verHistorialVint()">Historial y fotos</button>' : '') + '</div>' +
     (filas.length ? '<div class="fl-vint-tot"><b>' + fmt(lista.length) + '</b> ' + (lista.length === 1 ? 'viaje' : 'viajes') +
       (totP ? ' · <b>' + fmt(totP) + '</b> ' + (totP === 1 ? 'palada' : 'paladas') : '') + '</div>' : '') +
     _flBarrasCli(filas.slice(0, 10).map(function(x){
@@ -16995,6 +17011,44 @@ function _flVintHTML(){
           '<td class="fl-foto">' + _fotoComb(v.foto, v.placa + ' · viaje interno') + '</td></tr>';
       }).join('') + '</tbody></table></div></details>' : '') +
   '</div>';
+}
+function verHistorialVint(){
+  var unicos = function(k){ var s = {}; _vintPre.forEach(function(v){ if (v[k]) s[v[k]] = 1; }); return Object.keys(s).sort(); };
+  var fechas = _vintPre.map(function(v){ return v.fs; }).sort();
+  var sel = function(id, rot, k){
+    return '<label>' + rot + '<select id="' + id + '" onchange="renderHistorialVint()"><option value="">Todos</option>' +
+      unicos(k).map(function(x){ return '<option value="' + _flEsc(x) + '">' + _flEsc(x) + '</option>'; }).join('') + '</select></label>';
+  };
+  _drawerVeh('Historial de viajes internos',
+    '<div class="vint-fil">' +
+      '<label>Desde<input id="vint-desde" type="date" value="' + (fechas[0] || '') + '" onchange="renderHistorialVint()"></label>' +
+      '<label>Hasta<input id="vint-hasta" type="date" value="' + (fechas[fechas.length - 1] || '') + '" onchange="renderHistorialVint()"></label>' +
+      sel('vint-placa', 'Placa', 'placa') + sel('vint-cond', 'Conductor', 'conductor') +
+    '</div><div id="vint-tabla"></div>');
+  renderHistorialVint();
+}
+var VINT_TOPE = 200;
+function renderHistorialVint(tope){
+  var caja = document.getElementById('vint-tabla');
+  if (!caja) return;
+  tope = tope || VINT_TOPE;
+  var val = function(id){ return (document.getElementById(id) || {}).value || ''; };
+  var d = val('vint-desde'), h = val('vint-hasta'), p = val('vint-placa'), c = val('vint-cond');
+  var filas = _vintPre.filter(function(v){
+    return (!d || v.fs >= d) && (!h || v.fs <= h) && (!p || v.placa === p) && (!c || v.conductor === c);
+  }).sort(function(a, b){ return (b.fs + b.hs).localeCompare(a.fs + a.hs); });
+  var pal = filas.reduce(function(s, v){ return s + (Number(v.paladas) || 0); }, 0);
+  caja.innerHTML = !filas.length ? '<div class="vint-res">Sin viajes internos con esos filtros.</div>' :
+    '<div class="vint-res"><b>' + fmt(filas.length) + '</b> ' + (filas.length === 1 ? 'viaje' : 'viajes') +
+      ' · <b>' + fmt(pal) + '</b> ' + (pal === 1 ? 'palada' : 'paladas') + '</div>' +
+    filas.slice(0, tope).map(function(v){
+      var n = Number(v.paladas) || 0;
+      return '<div class="vint-fila">' + _fotoComb(v.foto, v.placa + ' · ' + _fmtFechaVeh(v.fs) + ' ' + v.hs) +
+        '<div><b>' + _flEsc(v.placa) + '</b><span>' + _flEsc(v.conductor || '') + '</span>' +
+          (/^-?[\d.]+,-?[\d.]+$/.test(v.ubicacion || '') ? '<a href="https://www.google.com/maps?q=' + v.ubicacion + '" target="_blank" rel="noopener">Ver ubicación</a>' : '') + '</div>' +
+        '<div class="vint-der"><b>' + fmt(n) + (n === 1 ? ' palada' : ' paladas') + '</b><span>' + _flEsc(_fmtFechaVeh(v.fs)) + ' · ' + _flEsc(v.hs) + '</span></div></div>';
+    }).join('') +
+    (filas.length > tope ? '<button type="button" class="vint-mas" onclick="renderHistorialVint(' + (tope + VINT_TOPE) + ')">Ver más</button>' : '');
 }
 function _flVintPintar(){
   var caja = document.getElementById('fl-vint-caja');

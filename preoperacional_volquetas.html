@@ -759,9 +759,16 @@
   #vi-espera b { font-size: 26px; font-variant-numeric: tabular-nums; }
   #panel-viajes .field { min-width: 0; }
   #panel-viajes .field select, #panel-viajes .field input { width: 100%; min-height: 48px; font-size: 16px; text-overflow: ellipsis; }
-  #panel-viajes .field .file-input { display: none; }
   #panel-viajes .btn-cam { min-height: 48px; padding: 12px 22px; font-size: 14px; }
   #panel-viajes .btn-submit:disabled, #panel-viajes .btn-cam:disabled { opacity: .5; cursor: not-allowed; }
+  .vi-fila { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+  .vi-fila:last-child { border-bottom: 0; }
+  .vi-fila > a { flex: 0 0 64px; height: 64px; border-radius: 6px; background: var(--green-light); overflow: hidden;
+    display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 700; color: var(--green-dark); }
+  .vi-fila img { width: 64px; height: 64px; object-fit: cover; }
+  .vi-fila div { flex: 1; min-width: 0; }
+  .vi-fila b { display: block; font-size: 17px; }
+  .vi-fila small { font-size: 14px; color: #56654f; }
   /* ══ DOCUMENTOS POR PLACA ══ */
   .arch { display: flex; flex-direction: column; gap: 14px; }
   .carp-tab {
@@ -1138,16 +1145,21 @@
         <label>Foto del descargue <span>*</span></label>
         <div class="foto-controls">
           <button type="button" class="btn-cam" id="vi-cam" onclick="abrirCamara('vi-foto-preview','viDescargue')">Tomar foto</button>
-          <input type="file" id="vi-foto" accept="image/*" capture="environment"
-                 onchange="onFotoCombustible(this,'vi-foto-preview','viDescargue')" class="file-input oculto">
         </div>
         <div id="vi-foto-preview" class="foto-preview"></div>
+        <div class="u-nota" id="vi-permiso"></div>
       </div>
       <div class="submit-row" style="margin-top:24px">
         <button class="btn-reset" id="vi-limpiar" onclick="if (confirm('¿Limpiar el viaje interno?')) viLimpiar()">Limpiar</button>
         <button class="btn-submit" id="vi-enviar" onclick="submitViajeInterno()">Registrar viaje</button>
       </div>
     </div>
+  </div>
+  <div class="card">
+    <div class="card-header">
+      <div class="card-title">Mis viajes de las últimas 48 horas</div>
+    </div>
+    <div class="card-body" id="vi-mios" aria-live="polite"></div>
   </div>
 </div><!-- /panel-viajes -->
 
@@ -1524,6 +1536,7 @@ function switchTab(name) {
   const panel = document.getElementById('panel-' + name);
   if (panel) panel.classList.add('active');
   if (name === 'documentos') abrirArchivo();
+  if (name === 'viajes') { viPedirUbicacion(); viCargarMios(); }
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
@@ -1556,6 +1569,7 @@ function procesarFoto(dataURL, mime, name, previewId, key) {
     b64:  dataURL.split(',')[1],
     mime: mime || 'image/jpeg',
     name: name || ('foto_' + Date.now() + '.jpg'),
+    t:    Date.now(),
   };
   const prev = document.getElementById(previewId);
   if (prev) {
@@ -1640,12 +1654,18 @@ async function abrirCamara(previewId, key) {
     await video.play();
     modal.style.display = 'flex';
   } catch (e) {
+    /* Viajes internos: solo cámara en vivo, sin campo de archivo de respaldo. */
+    if (key === 'viDescargue') {
+      cerrarCamara();
+      toastMsg('No se pudo abrir la cámara. Permita el uso de la cámara en el navegador e intente de nuevo.', true);
+      return;
+    }
     /* El navegador no dejó abrir la cámara dentro de la página: se abre
        la del teléfono. Sigue siendo una foto del momento — la galería no
        es una opción acá. */
     toastMsg('No se pudo abrir la cámara acá. Se abrirá la cámara del teléfono.', true);
     const campo = document.getElementById(
-      key === 'combTablero' ? 'comb-tablero' : key === 'combRecibo' ? 'comb-recibo' : key === 'viDescargue' ? 'vi-foto'
+      key === 'combTablero' ? 'comb-tablero' : key === 'combRecibo' ? 'comb-recibo'
       : (String(key).indexOf('mal_') === 0 ? 'malin-' + String(key).slice(4) : '')
     );
     if (campo) campo.click();
@@ -2189,12 +2209,87 @@ function viPlacasCoinciden() {
 }
 
 function viLimpiar() {
-  ['vi-placa', 'vi-placa2', 'vi-paladas', 'vi-foto'].forEach(id => { document.getElementById(id).value = ''; });
+  ['vi-placa', 'vi-placa2', 'vi-paladas'].forEach(id => { document.getElementById(id).value = ''; });
   document.getElementById('vi-foto-preview').innerHTML = '';
   delete fotos.viDescargue;
   viPendiente = null;
   viPlacasCoinciden();
   viPintarEspera();
+}
+
+/* La ubicación NO es obligatoria: nunca detiene el viaje. Lo que sí se hace
+   es volver a pedir el permiso si no está dado: al abrir la pestaña, con
+   cada foto y al registrar. Si el conductor lo bloqueó, el navegador ya no
+   deja preguntar; en ese caso solo queda una nota de cómo activarlo. */
+async function viPedirUbicacion() {
+  const loc = await obtenerUbicacion();
+  let bloqueada = false;
+  if (!loc) { try { bloqueada = (await navigator.permissions.query({ name: 'geolocation' })).state === 'denied'; } catch (e) {} }
+  document.getElementById('vi-permiso').textContent =
+    bloqueada ? 'Ubicación bloqueada. Puede permitirla en los ajustes del navegador.' : '';
+  return loc;
+}
+
+/* Último intento, de máximo 4 segundos. Pasados 3 minutos de la toma ya no
+   representa el lugar de la foto. */
+async function viUbicarFoto() {
+  const f = fotos.viDescargue;
+  if (f.lat || Date.now() - f.t > 3 * 60000) return;
+  const loc = await Promise.race([viPedirUbicacion(), new Promise(r => setTimeout(r, 4000, null))]);
+  if (loc) { f.lat = loc.lat; f.lng = loc.lng; }
+}
+
+/* Deja escritos en la foto la placa, las paladas, la fecha de la toma y la ubicación. */
+function viSellarFoto(dataURL, lineas) {
+  return new Promise((ok, mal) => {
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement('canvas');
+      c.width = img.naturalWidth; c.height = img.naturalHeight;
+      const x = c.getContext('2d');
+      x.drawImage(img, 0, 0);
+      const t = Math.max(16, Math.round(Math.min(c.width, c.height) / 24)), alto = Math.round(t * (lineas.length * 1.35 + 0.7));
+      x.fillStyle = 'rgba(0,0,0,.65)'; x.fillRect(0, c.height - alto, c.width, alto);
+      x.fillStyle = '#fff'; x.font = '600 ' + t + 'px Barlow, Arial, sans-serif'; x.textBaseline = 'top';
+      lineas.forEach((l, i) => x.fillText(l, t * 0.7, c.height - alto + t * (0.45 + i * 1.35), c.width - t * 1.4));
+      ok(c.toDataURL('image/jpeg', 0.75));
+    };
+    img.onerror = mal;
+    img.src = dataURL;
+  });
+}
+
+/* Mis viajes: los propios de las últimas 48 horas. El filtro lo hace el servicio con el PIN. */
+let viMiosTurno = 0;
+async function viCargarMios() {
+  const caja = document.getElementById('vi-mios'), turno = ++viMiosTurno;
+  const aviso = (t, otra) => {
+    caja.innerHTML = '<div class="arch-msg">' + archEsc(t) +
+      (otra ? '<button type="button" class="arch-btn" onclick="viCargarMios()">Reintentar</button>' : '') + '</div>';
+  };
+  if (!caja.querySelector('.vi-fila')) aviso('Cargando…');
+  const ctl = new AbortController(), reloj = setTimeout(() => ctl.abort(), 30000);
+  let d = null;
+  try {
+    const r = await fetch(APPS_SCRIPT_URL, {
+      method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, signal: ctl.signal,
+      body: JSON.stringify({ tipo: 'mis_viajes_internos', pin: pinValue }),
+    });
+    d = await r.json();
+  } catch (e) {}
+  clearTimeout(reloj);
+  if (turno !== viMiosTurno) return;
+  if (!d || !Array.isArray(d.viajes)) { aviso('No se pudo cargar el historial.', true); return; }
+  if (!d.viajes.length) { aviso('Sin viajes en las últimas 48 horas.'); return; }
+  caja.innerHTML = d.viajes.map(v => {
+    const id = (/[-\w]{25,}/.exec(v.foto || '') || [])[0];
+    const f = String(v.fs).split('-');
+    return '<div class="vi-fila">' + (id
+      ? '<a href="https://drive.google.com/file/d/' + id + '/view" target="_blank" rel="noopener" aria-label="Ver la foto"><img loading="lazy" alt="" src="https://drive.google.com/thumbnail?id=' + id +
+        '&sz=w200" onerror="this.outerHTML=\'Foto\'"></a>' : '') +
+      '<div><b>' + archEsc(v.placa) + ' · ' + Number(v.paladas) + (Number(v.paladas) === 1 ? ' palada' : ' paladas') + '</b>' +
+      '<small>' + archEsc(f[2] + '/' + f[1] + '/' + f[0] + ' ' + v.hs) + '</small></div></div>';
+  }).join('');
 }
 
 async function submitViajeInterno() {
@@ -2216,12 +2311,17 @@ async function submitViajeInterno() {
   let d = null;
   try {
     const f = fotos.viDescargue;
-    const foto = await comprimirImagen('data:' + f.mime + ';base64,' + f.b64, 1280, 0.72);
+    await viUbicarFoto();
+    const toma = new Date(f.t), dos = n => String(n).padStart(2, '0');
+    const foto = await viSellarFoto(await comprimirImagen('data:' + f.mime + ';base64,' + f.b64, 1280, 0.9), [
+      placa + ' · ' + paladas + (paladas === 1 ? ' palada' : ' paladas'),
+      dos(toma.getDate()) + '/' + dos(toma.getMonth() + 1) + '/' + toma.getFullYear() + ' ' + dos(toma.getHours()) + ':' + dos(toma.getMinutes()),
+      f.lat ? f.lat.toFixed(6) + ', ' + f.lng.toFixed(6) : 'Sin ubicación']);
     const r = await fetch(APPS_SCRIPT_URL, {
       method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, signal: ctl.signal,
       body: JSON.stringify({ tipo: 'viaje_interno', id: viaje.id, placa: placa, placa2: el('vi-placa2').value, paladas: paladas,
         conductor: nombreUsuario, foto: foto.split(',')[1], hace: Math.round((Date.now() - viaje.t) / 1000),
-        ubicacion: f.lat ? f.lat + ',' + f.lng : '' }),
+        ubicacion: f.lat ? f.lat.toFixed(6) + ',' + f.lng.toFixed(6) : '' }),
     });
     d = await r.json();
   } catch (e) { d = null; }
@@ -2232,6 +2332,7 @@ async function submitViajeInterno() {
     viLimpiar();
     viEsperar([viNorm(nombreUsuario), viNorm(placa)], viaje.t + VI_ESPERA_MS - Date.now());
     toastMsg('Viaje interno registrado.');
+    viCargarMios();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   } else if (d && d.espera) {
     viPendiente = null;      // no se guardó: se vuelve a registrar al terminar la espera
