@@ -50674,7 +50674,9 @@ function montarRotador(a, semana){
   var caja = $p('rt-panel');
   if(!caja) return;
 
-  if(!dela.length){
+  /* Sin ningún turno: salen todos en descanso para asignarles desde cero. */
+  var libres = ausentesDeSemana(a.nombre, semana, dela);
+  if(!dela.length && !libres.length && !(ROT_AGREGADOS[a.nombre + '|' + semana] || []).length){
     caja.innerHTML = '<div class="rt-vacio">Esta semana todavía no está armada: la edición trabaja sobre ' +
       'los turnos que ya existen. <button type="button" class="per-btn fuerte" id="rt-generar">Generar esta semana</button></div>';
     $p('rt-generar').onclick = function(){
@@ -50692,10 +50694,10 @@ function montarRotador(a, semana){
     visto[t.persona] = 1;
     gente.push({ clave: t.persona, nombre: t.nombre });
   });
-  ausentesDeSemana(a.nombre, semana, turnosDeSemana(a.nombre, semana)).forEach(function(x){
+  (dela.length ? ausentesDeSemana(a.nombre, semana, turnosDeSemana(a.nombre, semana)) : libres).forEach(function(x){
     if(visto[x.clave]) return;
     visto[x.clave] = 1;
-    gente.push({ clave: x.clave, nombre: x.nombre, fuera: true });
+    gente.push({ clave: x.clave, nombre: x.nombre, fuera: !!dela.length });
   });
   (ROT_AGREGADOS[a.nombre + '|' + semana] || []).forEach(function(x){
     if(visto[x.clave]) return;
@@ -51819,6 +51821,7 @@ function rotTrasGuardar(area, semana, d, mensaje){
       if(d.extras) EXTRAS[area] = d.extras;
     }
   }
+  if(d && d.turnos && !d.turnos.length && !enDescanso(area, semana)) (DESCANSO[area] = DESCANSO[area] || []).push(semana);
   var y = window.scrollY;
   delete FRESCO[clave];
   verMes(area, mes, true);
@@ -55262,6 +55265,7 @@ function verMes(area, fecha, forzar){
       if(vieja()){ if(sigue()){ ESTADO_TURNOS = ''; pintarlo(P.turnos[clave] || []); } return; }
       var t = d.turnos || [];
       if(d.extras) EXTRAS[area] = d.extras;
+      if(d.descanso) DESCANSO[area] = d.descanso;
       ponerComentarios(area, d);
       P.turnos[clave] = t;
       FRESCO[clave] = Date.now();
@@ -55336,7 +55340,7 @@ function calendarioHtml(turnos){
     if(l === estaSemana) clases.push('ahora');
     if(l === viendo) clases.push('sel');
     h += '<tr class="' + clases.join(' ') + '" data-cal-sem="' + l + '" title="Semana del ' +
-      esc(fechaCorta(l)) + (conTurnos[l] ? ' · armada' : ' · sin generar') + '">';
+      esc(fechaCorta(l)) + (conTurnos[l] ? ' · armada' : enDescanso(AREA_VIENDO, l) ? ' · en descanso' : ' · sin generar') + '">';
     for(var i = 0; i < 7; i++){
       var f = sumarDias(l, i);
       var dd = new Date(f + 'T00:00:00');
@@ -55453,6 +55457,9 @@ function fusionarSemana(area, semana, turnos, extras){
   return true;
 }
 var ARMANDO = {};
+/* Semanas en que se puso a descansar a toda el área: no se generan solas. */
+var DESCANSO = {};
+function enDescanso(area, semana){ return (DESCANSO[area] || []).indexOf(semana) > -1; }
 function planearSiFalta(area){
   var a = areaPorNombre(area);
   if(!a) return;
@@ -55463,7 +55470,7 @@ function planearSiFalta(area){
   var hay = P.turnos[clave] || [];
   var faltan = [0, 1, 2, 3].some(function(i){
     var sem = sumarDias(lunes, 7 * i);
-    return !hay.some(function(t){ return t.semana === sem; });
+    return !hay.some(function(t){ return t.semana === sem; }) && !enDescanso(area, sem);
   });
   if(!faltan) return;
   ESTADO_TURNOS = 'armando'; ARMANDO[area] = true;
@@ -55566,6 +55573,7 @@ function cuadroMes(area, turnos){
   /* Sin respuesta del servicio no se sabe si la semana está armada: no se ofrece generarla. */
   var sabe = PREVIA || (!!FRESCO[area + '|' + lunes[0]] && ESTADO_TURNOS !== 'trayendo'), fallo = ESTADO_TURNOS.indexOf('error:') === 0;
   lunes.forEach(function(sem, i){
+    var quieta = sabe && enDescanso(area, sem);
     var dela = conNovedades(turnos.filter(function(t){ return t.semana === sem; }));
     var horas = dela.reduce(function(a, t){ return a + (t.horas || horasTurno(t.inicio, t.fin, t.almuerzo)); }, 0);
     var kSem = area + '|' + sem;
@@ -55577,14 +55585,15 @@ function cuadroMes(area, turnos){
     var d = new Date(sem + 'T00:00:00');
     var et = sem === estaSemana ? '<span class="et ahora">esta semana</span>'
            : sem === proxima    ? '<span class="et prox">la próxima</span>' : '';
-    h += '<details class="mes-sem' + (dela.length ? ' lista' : ' pendiente') +
+    var libres = quieta && !dela.length ? ausentesDeSemana(area, sem, dela) : [];
+    h += '<details class="mes-sem' + (dela.length || libres.length ? ' lista' : ' pendiente') +
         (sem === estaSemana ? ' esta' : '') + (sem === proxima ? ' quesigue' : '') + '"' +
         (abierta ? ' open' : '') + ' data-sem="' + sem + '" style="--c:' + color + '">' +
       '<summary><span class="num">' + d.getDate() + '</span>' +
         '<span class="mes">' + d.toLocaleDateString('es-CO', { month:'long' }) + '</span>' + et +
-        '<span class="hs">' + (dela.length ? dela.length + ' turnos · ' + numeroHoras(horas) : espera ? (armando ? 'generando' : fallo ? 'sin cargar' : 'cargando') : 'sin generar') + '</span>' +
+        '<span class="hs">' + (dela.length ? dela.length + ' turnos · ' + numeroHoras(horas) : libres.length ? 'en descanso' : espera ? (armando ? 'generando' : fallo ? 'sin cargar' : 'cargando') : 'sin generar') + '</span>' +
       '</summary><div class="cuerpo">' +
-      (dela.length ? tablaSemana(dela, sem, ausentesDeSemana(area, sem, dela)) +
+      (dela.length || libres.length ? tablaSemana(dela, sem, dela.length ? ausentesDeSemana(area, sem, dela) : libres) +
           '<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">' +
             '<button type="button" class="per-btn fuerte" data-ajustar="' + sem + '">Editar turnos de la semana</button>' +
             '<button type="button" class="per-btn fuerte" data-agregar="' + sem + '">+ Agregar persona</button>' +
