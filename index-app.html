@@ -10753,6 +10753,13 @@ html[data-ventas] body{background:
 #per-vista-flujo .frh-ti{display:flex;align-items:center;gap:6px;margin-top:4px;font-size:14px;font-weight:600}
 #per-vista-flujo .frh-ti i{width:10px;height:10px;border-radius:50%;background:var(--c);flex:0 0 10px}
 #per-vista-flujo .frh-me{margin-top:2px;font-size:13.5px;color:var(--ink-m);line-height:1.4;overflow-wrap:anywhere}
+#per-vista-flujo .frh-it:has([data-frh-reg]){flex-wrap:wrap}
+#per-vista-flujo .frh-it:has([data-frh-reg]) .frh-tx{flex:1 1 180px}
+#per-vista-flujo .frh-reg{flex:1 0 100%;display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;padding-top:10px;border-top:1px solid var(--rule-l)}
+#per-vista-flujo .frh-reg label{display:grid;gap:5px;font:600 14px 'Source Sans 3',sans-serif;color:#1c2b22}
+#per-vista-flujo .frh-reg input{min-height:44px;padding:0 10px;border:1px solid #cfd8d2;border-radius:8px;font:400 16px 'Source Sans 3',sans-serif;background:#fff}
+#per-vista-flujo .frh-reg .frh-ver{min-height:44px;align-self:flex-end}
+#per-vista-flujo .frh-reg p{flex-basis:100%;margin:0;color:#8f2f1d;font-size:14px}
 #per-vista-flujo .frh-q{align-self:flex-start;min-height:36px;padding:0 10px;border:1px solid #dcbcb4;border-radius:8px;background:var(--white);color:#8f2f1d;font:600 13px 'Source Sans 3',sans-serif;cursor:pointer}
 #per-vista-flujo .frh-vacio{font-size:14.5px;color:var(--ink-m);margin-bottom:12px}
 #per-vista-flujo button:focus-visible,#frc-modal button:focus-visible,#frc-modal input:focus-visible,#frh-modal button:focus-visible,#frh-modal input:focus-visible,#frh-modal select:focus-visible{outline:2px solid #b8891f;outline-offset:2px}
@@ -49963,6 +49970,7 @@ function _perVistaActual(){
 }
 document.addEventListener('visibilitychange', function(){
   if(document.hidden) return;
+  turnosAlDia();
   var panel = $p('panel-personal');
   if(panel && panel.classList.contains('active') && Date.now() - P.cuando > PER_FRESCO_MS){
     P.cargado = false; cargar(true);
@@ -55226,38 +55234,68 @@ function verMes(area, fecha, forzar){
   var desde = lunes[0], hasta = sumarDias(lunes[lunes.length - 1], 6);
   var clave = area + '|' + desde;
 
+  clearTimeout(TURNOS_TIMER);
+  /* Solo pinta si todavía se está viendo esa área y esas semanas. */
+  var sigue = function(){ return AREA_VIENDO === area && semanasDelCuadro(MES_VIENDO)[0] === desde; };
   var pintarlo = function(turnos){
-    P.turnos[clave] = turnos;
+    if(!sigue()) return;
     caja.innerHTML = cuadroMes(area, turnos);
     repintarDesglose();
     engancharMes();
   };
-  if(P.turnos[clave] && Date.now() - (FRESCO[clave] || 0) < FRESCO_MS){
-    ESTADO_TURNOS = '';
+  if(!forzar && P.turnos[clave] && Date.now() - (FRESCO[clave] || 0) < FRESCO_MS){
+    ESTADO_TURNOS = ARMANDO[area] ? 'armando' : '';
     pintarlo(P.turnos[clave]);
     planearSiFalta(area);
     return;
   }
   ESTADO_TURNOS = 'trayendo';
-  planearSiFalta(area);
-  pintarlo(P.turnos[clave] && !forzar ? P.turnos[clave] : (P.turnos[clave] || []));
+  pintarlo(P.turnos[clave] || []);
 
+  /* Si se pide otra vez antes de que llegue la respuesta, vale la última. */
+  var vez = TURNOS_VEZ[clave] = (TURNOS_VEZ[clave] || 0) + 1, salio = Date.now();
+  var vieja = function(){ return vez !== TURNOS_VEZ[clave] || (FRESCO[clave] || 0) > salio; };
   pedir({ accion:'perTurnosRango', area: area, desde: desde, hasta: hasta }, 40)
     .then(function(d){
+      if(vez !== TURNOS_VEZ[clave]) return;
+      TURNOS_FALLAS = 0;
+      if(vieja()){ if(sigue()){ ESTADO_TURNOS = ''; pintarlo(P.turnos[clave] || []); } return; }
       var t = d.turnos || [];
       if(d.extras) EXTRAS[area] = d.extras;
       ponerComentarios(area, d);
+      P.turnos[clave] = t;
       FRESCO[clave] = Date.now();
-      ESTADO_TURNOS = '';
-      if(!P.turnos[clave] || JSON.stringify(t) !== JSON.stringify(P.turnos[clave])) pintarlo(t);
-      else { caja.innerHTML = cuadroMes(area, t); repintarDesglose(); engancharMes(); }
+      guardarLocal();
+      if(!sigue()) return;
+      ESTADO_TURNOS = ARMANDO[area] ? 'armando' : '';
+      planearSiFalta(area);                 /* ya se sabe qué semanas faltan de verdad */
+      pintarlo(t);
       ponerAlDiaSiHaceFalta(area, t);
     })
     .catch(function(e){
+      if(vez !== TURNOS_VEZ[clave] || !sigue()) return;
       ESTADO_TURNOS = 'error:' + (e.message || 'no se pudo');
       pintarlo(P.turnos[clave] || []);
+      /* Vuelve a pedir solo, cada vez más espaciado. */
+      var esperas = [4, 10, 20, 40, 60], i = TURNOS_FALLAS++;
+      if(i < esperas.length) TURNOS_TIMER = setTimeout(function(){ if(sigue() && turnosALaVista()) verMes(area, MES_VIENDO, true); }, esperas[i] * 1000);
     });
 }
+var TURNOS_TIMER = 0, TURNOS_FALLAS = 0, TURNOS_VEZ = {};
+function turnosALaVista(){
+  var panel = $p('panel-personal');
+  return !document.hidden && !!AREA_VIENDO && !!panel && panel.classList.contains('active') && _perVistaActual() === 'areas' &&
+    !document.querySelector('#per-mover-modal.open,#per-turno-modal.open');
+}
+/* Al volver a la pestaña o al recuperar la conexión: si los turnos fallaron o están viejos, se piden otra vez. */
+function turnosAlDia(){
+  if(!turnosALaVista() || ESTADO_TURNOS === 'trayendo' || ESTADO_TURNOS === 'armando') return;
+  var clave = AREA_VIENDO + '|' + semanasDelCuadro(MES_VIENDO)[0];
+  if(Date.now() - (FRESCO[clave] || 0) < PER_FRESCO_MS) return;
+  TURNOS_FALLAS = 0;
+  verMes(AREA_VIENDO, MES_VIENDO, true);
+}
+window.addEventListener('online', turnosAlDia);
 
 var CAL_MES = '';
 var ESTADO_TURNOS = '';
@@ -55398,7 +55436,7 @@ function guardarTurnos(area, turnos, extras){
   var clave = area + '|' + semanasDelCuadro(MES_VIENDO)[0];
   P.turnos[clave] = turnos || [];
   if(extras) EXTRAS[area] = extras;
-  FRESCO[clave] = Date.now();
+  delete FRESCO[clave];                    /* trae solo las semanas nuevas: las demás se piden */
   guardarLocal();
 }
 var FRESCO = {};
@@ -55406,7 +55444,7 @@ var FRESCO_MS = 15000;
 function fusionarSemana(area, semana, turnos, extras){
   var clave = area + '|' + semanasDelCuadro(MES_VIENDO)[0];
   var guardado = P.turnos[clave];
-  if(!guardado) return false;
+  if(!guardado || !FRESCO[clave]) return false;
   P.turnos[clave] = guardado.filter(function(t){ return t.semana !== semana; })
     .concat(turnos || []);
   if(extras) EXTRAS[area] = extras;
@@ -55414,6 +55452,7 @@ function fusionarSemana(area, semana, turnos, extras){
   guardarLocal();
   return true;
 }
+var ARMANDO = {};
 function planearSiFalta(area){
   var a = areaPorNombre(area);
   if(!a) return;
@@ -55427,28 +55466,30 @@ function planearSiFalta(area){
     return !hay.some(function(t){ return t.semana === sem; });
   });
   if(!faltan) return;
-  ESTADO_TURNOS = 'armando';
+  ESTADO_TURNOS = 'armando'; ARMANDO[area] = true;
   pedir({ accion:'perTurnosPlan', area: area, desde: lunes, cuantas: 4 }, 120)
     .then(function(d){
+      ARMANDO[area] = false;
+      if(AREA_VIENDO !== area) return;
       ESTADO_TURNOS = '';
-      if(AREA_VIENDO === area && d && d.armadas && d.armadas.length) verMes(area, MES_VIENDO, true);
-      else if(AREA_VIENDO === area){
-        var av = document.querySelector('#ar-turnos .mes-aviso');
-        if(av) av.parentNode.removeChild(av);
-      }
+      if(d.armadas && d.armadas.length){ verMes(area, MES_VIENDO, true); return; }
+      if(d.pendientes && d.pendientes.length){
+        ESTADO_TURNOS = 'aviso:Las semanas que faltan quedan listas en un minuto.';
+        setTimeout(function(){ if(AREA_VIENDO === area && turnosALaVista()) verMes(area, MES_VIENDO, true); }, 90000);
+      } else if(d.fallas && d.fallas.length) ESTADO_TURNOS = 'error:No se pudieron armar las próximas semanas · ' + d.fallas[0].replace(/^[\d-]+: /, '');
+      repintarTurnos();
     })
     .catch(function(e){
-      ESTADO_TURNOS = 'error:no se pudieron armar las próximas semanas · ' + (e.message || '');
-      var caja = $p('ar-turnos');
-      if(AREA_VIENDO === area && caja && caja.querySelector('.mes-lado')){
-        var lado = caja.querySelector('.mes-lado');
-        var viejo = lado.querySelector('.mes-aviso');
-        if(viejo) viejo.parentNode.removeChild(viejo);
-        lado.insertAdjacentHTML('beforeend', avisoTurnos());
-        var bt = $p('mes-reintentar');
-        if(bt) bt.onclick = function(){ PLANEADAS[area] = false; ESTADO_TURNOS = ''; verMes(area, MES_VIENDO, true); };
-      }
+      PLANEADAS[area] = ARMANDO[area] = false;
+      if(AREA_VIENDO !== area) return;
+      ESTADO_TURNOS = 'error:No se pudieron armar las próximas semanas · ' + (e.message || '');
+      repintarTurnos();
     });
+}
+function repintarTurnos(){
+  if(!AREA_VIENDO) return;
+  $p('ar-turnos').innerHTML = cuadroMes(AREA_VIENDO, P.turnos[AREA_VIENDO + '|' + semanasDelCuadro(MES_VIENDO)[0]] || []);
+  repintarDesglose(); engancharMes();
 }
 
 var AL_DIA = {};
@@ -55522,6 +55563,8 @@ function cuadroMes(area, turnos){
     '</div>';
 
   var proxima = sumarDias(estaSemana, 7);
+  /* Sin respuesta del servicio no se sabe si la semana está armada: no se ofrece generarla. */
+  var sabe = PREVIA || (!!FRESCO[area + '|' + lunes[0]] && ESTADO_TURNOS !== 'trayendo'), fallo = ESTADO_TURNOS.indexOf('error:') === 0;
   lunes.forEach(function(sem, i){
     var dela = conNovedades(turnos.filter(function(t){ return t.semana === sem; }));
     var horas = dela.reduce(function(a, t){ return a + (t.horas || horasTurno(t.inicio, t.fin, t.almuerzo)); }, 0);
@@ -55529,6 +55572,8 @@ function cuadroMes(area, turnos){
     var abierta = SEM_ABIERTAS.hasOwnProperty(kSem) ? SEM_ABIERTAS[kSem] : sem === estaSemana;
     var aBase = areaPorNombre(area), esBase = !!(aBase && aBase.base && aBase.base.semana === sem);
     var color = COLORES_TURNO[i % COLORES_TURNO.length];
+    var armando = sabe && ESTADO_TURNOS === 'armando' && sem >= estaSemana && sem <= sumarDias(estaSemana, 21);
+    var espera = armando ? 'Generando la semana…' : sabe ? '' : fallo ? 'No se pudieron cargar los turnos.' : 'Cargando los turnos…';
     var d = new Date(sem + 'T00:00:00');
     var et = sem === estaSemana ? '<span class="et ahora">esta semana</span>'
            : sem === proxima    ? '<span class="et prox">la próxima</span>' : '';
@@ -55537,7 +55582,7 @@ function cuadroMes(area, turnos){
         (abierta ? ' open' : '') + ' data-sem="' + sem + '" style="--c:' + color + '">' +
       '<summary><span class="num">' + d.getDate() + '</span>' +
         '<span class="mes">' + d.toLocaleDateString('es-CO', { month:'long' }) + '</span>' + et +
-        '<span class="hs">' + (dela.length ? dela.length + ' turnos · ' + numeroHoras(horas) : 'sin generar') + '</span>' +
+        '<span class="hs">' + (dela.length ? dela.length + ' turnos · ' + numeroHoras(horas) : espera ? (armando ? 'generando' : fallo ? 'sin cargar' : 'cargando') : 'sin generar') + '</span>' +
       '</summary><div class="cuerpo">' +
       (dela.length ? tablaSemana(dela, sem, ausentesDeSemana(area, sem, dela)) +
           '<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">' +
@@ -55547,6 +55592,7 @@ function cuadroMes(area, turnos){
               ? '<span class="per-base-et">Base del área</span><button type="button" class="per-btn" data-base="' + sem + '" data-quitar="1">Quitar como base</button>'
               : '<button type="button" class="per-btn" data-base="' + sem + '">Designar como base del área</button>') +
             '</div>'
+        : espera ? '<div class="per-vacio" style="padding:14px">' + espera + (!sabe && fallo ? ' <button type="button" class="per-btn" data-reintentar="1">Reintentar</button>' : '') + '</div>'
         : '<div class="per-vacio" style="padding:14px">Esta semana aún no está generada.' +
           ' <button type="button" class="per-btn" data-armar="' + sem + '">Generar la semana</button>' +
           (turnos.some(function(t){ return t.semana < sem; })
@@ -56304,9 +56350,9 @@ function engancharMes(){
       SEM_ABIERTAS[AREA_VIENDO + '|' + det.dataset.sem] = det.open;
     });
   });
-  if(b('mes-reintentar')) b('mes-reintentar').onclick = function(){
-    PLANEADAS[AREA_VIENDO] = false; ESTADO_TURNOS = ''; verMes(AREA_VIENDO, MES_VIENDO, true);
-  };
+  caja.querySelectorAll('#mes-reintentar,[data-reintentar]').forEach(function(x){ x.onclick = function(){
+    PLANEADAS[AREA_VIENDO] = false; ESTADO_TURNOS = ''; TURNOS_FALLAS = 0; verMes(AREA_VIENDO, MES_VIENDO, true);
+  }; });
   if(b('mes-rotar'))   b('mes-rotar').onclick   = function(){ abrirMover({ origen: AREA_VIENDO }); };
   if(b('mes-agregar')) b('mes-agregar').onclick = function(){ abrirAgregarTrabajador(AREA_VIENDO); };
   if(b('mes-hoy'))     b('mes-hoy').onclick     = function(){
@@ -56833,7 +56879,7 @@ function verVista(cual){
   document.querySelectorAll('#panel-personal .per-tab').forEach(function(t){
     t.classList.toggle('on', t.dataset.perVista === cual);
   });
-  if(cual === 'areas') pintarAreas();
+  if(cual === 'areas'){ pintarAreas(); turnosAlDia(); }
   if(cual === 'tablero') abrirHorasExtra();
   if(cual === 'aprobar') heaAbrir();
   if(cual === 'accesos') pacAbrir();
@@ -56986,21 +57032,20 @@ function frhVeCasos(){ return frhCrea() || !!FRH_JEFES[frhUsuario()] || perPoder
 /* La traza de procesos en Colaboradores: Recursos Humanos, los tres superiores, los administradores y Gestión Contable. */
 function frhContable(){ return frhUsuario().normalize('NFD').replace(/[^a-z]/g, '') === 'gestioncontable'; }
 function frhVeTraza(){ return frhCrea() || !!FRH_JEFES[frhUsuario()] || frhContable() || !!(_usuarioActual && _usuarioActual.admin) || esAdminDash(frhUsuario()); }
-/* Vacaciones y ausencias llevan caso si las genera Recursos Humanos o un superior. Quien solo maneja turnos los sigue marcando directo. */
+/* Vacaciones y ausencias siempre llevan caso. Las generan Recursos Humanos y los superiores; quien solo maneja turnos las consulta. */
 var FRH_AUS = ['Solicitud de vacaciones', 'Ausencia', 'Otra ausencia'];
 function frhGenera(){ return frhCrea() || frhDirecto(); }
-function frhEsCaso(clase, tipo){ return !!FRH_CLASES[clase].caso || (frhGenera() && FRH_AUS.indexOf(tipo) > -1); }
+function frhEsCaso(clase, tipo){ return !!FRH_CLASES[clase].caso || FRH_AUS.indexOf(tipo) > -1; }
 function frhCat(clase, tipo){ return FRH_CLASES[clase].cat || (frhEsCaso(clase, tipo) ? 'permiso' : ''); }
 function frhTipos(clase){
   var t = FRH_CLASES[clase].tipos;
   if(clase !== 'vac' && clase !== 'aus') return t;
-  if(!frhGenera()) return clase === 'vac' ? ['Vacaciones'] : ['Ausencia', 'Permiso remunerado', 'Permiso no remunerado', 'Incapacidad', 'Licencia', 'Calamidad', 'Suspensión', 'Otro'];
   return perPoder('horas') ? t : t.filter(function(x){ return FRH_AUS.indexOf(x) > -1; });
 }
 var FRH = { vista:'mes', correos:{}, caso:'', mes:'', dia:'', filtro:'', clase:'vac', eventos:[], trayendo:false, aviso:'', guardando:false };
 function frhPuedeVer(){ return perPoder('horas') || frhVeCasos(); }
 function frhClases(){
-  return Object.keys(FRH_CLASES).filter(function(c){ return frhGenera() || (!FRH_CLASES[c].cat && perPoder('horas')); });
+  return frhGenera() ? Object.keys(FRH_CLASES) : [];
 }
 function frhLista(){
   var vistos = {}, salida = [];
@@ -57013,14 +57058,15 @@ function frhLista(){
     vistos[k] = 1;
     salida.push({ id:n.id, clase: baja ? 'gh' : n.tipo === 'Vacaciones' ? 'vac' : /^Permiso (no )?remunerado$/.test(n.tipo) && frhVeCasos() ? 'per' : 'aus', tipo: baja ? 'Retiro' : n.tipo,
                   persona:n.persona, nombre:n.nombre, desde:n.desde, hasta:hasta, nota:n.nota, baja:baja, volver:baja && !n.hasta,
-                  num:n.consecutivo || '', registrado:n.registrado });
+                  num:n.consecutivo || '', registrado:n.registrado, nov:n });
   });
   if(frhVeCasos() || (frhContable() && _perVistaActual() === 'gente')) FRH.eventos.forEach(function(e){
     salida.push({ id:e.id, clase: e.categoria === 'disciplinario' ? 'dis' : e.categoria === 'permiso' ? (e.tipo === 'Solicitud de vacaciones' ? 'vac' : FRH_AUS.indexOf(e.tipo) > -1 ? 'aus' : 'per') : FRH_CLASES.sal.tipos.indexOf(e.tipo) > -1 ? 'sal' : 'gh', tipo:e.tipo, formato:e.formato || '', puntos:e.puntos || [], salida:e.salida, persona:e.persona,
                   nombre:e.nombre, desde:e.desde, hasta:e.hasta || e.desde, nota:e.nota, quien:e.quien, evento:true,
                   num:e.consecutivo || '', nro:e.nro || 0, apertura:e.apertura || null, fin:e['final'] || null, estado:e.estado || '', adjuntos:e.adjuntos || [], registrado:e.registrado, cerrado:e.cerrado, cerro:e.cerro,
                   flujo:e.flujo, ficha:e.ficha, falta:e.falta || [], solicitud:e.solicitud, redir:e.redir || null, redirigido:e.redirigido || [], negadas:e.negadas || [], pendiente:e.pendiente, decision:e.decision, viejaDecision:e.viejaDecision,
-                  emitidos:e.emitidos || [], citacion:e.citacion, actas:e.actas || [], actaLista:e.actaLista, aprobado:e.aprobado, documento:e.documento, firmasDoc:e.firmasDoc, correos:e.correos || [], plazos:e.plazos || null, diligenciaMin:e.diligenciaMin || '' });
+                  emitidos:e.emitidos || [], citacion:e.citacion, actas:e.actas || [], actaLista:e.actaLista, aprobado:e.aprobado, documento:e.documento, firmasDoc:e.firmasDoc, correos:e.correos || [], plazos:e.plazos || null, diligenciaMin:e.diligenciaMin || '',
+                  nov:e.consecutivo ? (P.novedades || []).filter(function(n){ return n.consecutivo === e.consecutivo; })[0] : null, largo:!!e.largo, soporte:e.soporte || '', sinSoporte:e.sinSoporte || '', concepto:e.concepto || null, reintegro:e.reintegro || null });
   });
   return salida.sort(function(a, b){ return a.desde < b.desde ? -1 : a.desde > b.desde ? 1 : String(a.nombre).localeCompare(String(b.nombre), 'es'); });
 }
@@ -57154,6 +57200,7 @@ function frhPintar(){
   caja.querySelectorAll('[data-frh-nuevo]').forEach(function(x){ x.onclick = frhFormulario; });
   caja.querySelectorAll('[data-frh-caso]').forEach(function(x){ x.onclick = function(){ frcAbrir(x.dataset.frhCaso); }; });
   caja.querySelectorAll('[data-frh-volver]').forEach(function(b){ b.onclick = function(){ reincorporar(b.dataset.frhVolver, b); }; });
+  caja.querySelectorAll('[data-frh-reg]').forEach(function(x){ x.onclick = function(){ frhRegreso(x.dataset.frhReg, x); }; });
   caja.querySelectorAll('[data-frh-q]').forEach(function(x){ x.onclick = function(){ frhQuitar(x.dataset.frhQ, x); }; });
   if($p('frh-hoy')) $p('frh-hoy').onclick = function(){ FRH.dia = hoy; FRH.mes = hoy.slice(0, 7); frhPintar(); };
 }
@@ -57201,6 +57248,27 @@ function frhAgenda(lista, ini, hoy){
     ant = k; return t + frhItem(e);
   }).join('') : '<div class="frh-vacio">Sin eventos este mes.</div>') + '</div>';
 }
+/* Novedades de varios días: se puede adelantar el regreso. */
+function frhPuedeVolver(e){ return frhGenera() && !e.baja && !!e.nov && !!e.nov.hasta && e.nov.hasta > e.nov.desde && e.estado !== 'CERRADO'; }
+function frhRegreso(id, b){
+  var e = frhLista().filter(function(x){ return x.id === id; })[0], it = b.closest('.frh-it'), ya = it.querySelector('.frh-reg');
+  if(ya){ ya.remove(); return; }
+  if(!e) return;
+  it.insertAdjacentHTML('beforeend', '<div class="frh-reg"><label>¿Qué día vuelve a trabajar?<input type="date" min="' + esc(sumarDias(e.nov.desde, 1)) + '" max="' + esc(e.nov.hasta) + '" value="' + esc(e.nov.hasta) + '"></label><button type="button" class="frh-ver">Guardar regreso</button><p role="alert"></p></div>');
+  var c = it.querySelector('.frh-reg'), g = c.querySelector('button'), err = c.querySelector('p');
+  g.onclick = function(){
+    var d = c.querySelector('input').value;
+    if(!d || d <= e.nov.desde || d > e.nov.hasta){ err.textContent = 'Elija un día entre el ' + fechaCorta(sumarDias(e.nov.desde, 1)) + ' y el ' + fechaCorta(e.nov.hasta) + '.'; return; }
+    if(!confirm('¿' + e.nombre + ' vuelve a trabajar el ' + fechaCorta(d) + '? ' + e.nov.tipo + ' termina el ' + fechaCorta(sumarDias(d, -1)) + '.')) return;
+    g.disabled = true; g.textContent = 'Guardando…'; err.textContent = '';
+    pedir({ accion:'perNovedadRegreso', token:_authToken || '', id:e.nov.id, regresa:d }, 120).then(function(r){
+      P.novedades = r.novedades || P.novedades; FRH.eventos = r.eventos || FRH.eventos;
+      P.turnos = {}; FRESCO = {}; guardarLocal(); pintar(); frhRepintar();
+      alert('Listo. Los días desde el ' + fechaCorta(d) + ' quedaron libres: ya se le puede asignar turno en Áreas y turnos, “Editar turnos de la semana”.' +
+        ((r.cubren || []).length ? '\n\nRevise a quienes lo cubrían, siguen con ese turno:\n' + r.cubren.join('\n') : ''));
+    }).catch(function(x){ g.disabled = false; g.textContent = 'Guardar regreso'; err.textContent = frhError(x); });
+  };
+}
 function frhItem(e){
   var total = Math.round((new Date(e.hasta + 'T12:00:00') - new Date(e.desde + 'T12:00:00')) / 864e5) + 1;
   var quita = !e.baja && !e.estado && (e.evento ? frhCrea() : perPoder('horas') && frhClases().length);
@@ -57209,6 +57277,7 @@ function frhItem(e){
     '<div class="frh-me">' + (frhNum(e) ? frhNum(e) + ' · ' : '') + (total > 1 ? 'Del ' + fechaCorta(e.desde) + ' al ' + fechaCorta(e.hasta) + ' · ' + total + ' días' : fechaCorta(e.desde)) +
     (e.nota ? '<br>' + esc(e.nota) : '') + '</div>' + frcSemTxt(e) + frhMarcaTarde(e) + '</div>' +
     (e.estado ? '<button type="button" class="frh-ver" data-frh-caso="' + esc(e.id) + '">Ver caso</button>' : '') +
+    (frhPuedeVolver(e) ? '<button type="button" class="frh-ver" data-frh-reg="' + esc(e.id) + '">Regresa antes</button>' : '') +
     (e.volver && frhReincorpora() ? '<button type="button" class="frh-ver" data-frh-volver="' + esc(e.persona) + '">Reincorporar</button>' : '') +
     (quita ? '<button type="button" class="frh-q" data-frh-q="' + esc(e.id) + '" aria-label="Quitar ' + esc(e.tipo + ' de ' + e.nombre) + '">Quitar</button>' : '') + '</div>';
 }
@@ -57279,14 +57348,14 @@ function frhTipo(){
   frhAlerta();
   if(!FRH.guardando) $p('frh-si').textContent = frhBoton();
   $p('frh-ayuda').textContent = desc ? 'Se confirma al líder que su solicitud fue recibida y que tendrá respuesta en 1 día hábil. Entre la citación y la diligencia deben pasar 5 días hábiles completos.'
-    : evt ? 'Recursos Humanos firma la confirmación de recibido, el superior decide y se emite el documento final. ' + (ya ? 'Los días quedan marcados en los turnos desde ahora.' : 'Al aprobarse queda en los turnos y en la quincena. Si es por horas, queda como comentario de la jornada.')
+    : evt ? (vac ? 'Recursos Humanos verifica los días pendientes y firma el recibido, el superior decide, se emite el documento final y se registra el reintegro. ' : ya ? 'Recursos Humanos firma el recibido y adjunta el soporte, el superior decide, se emite el documento final y se cierra el caso. ' : 'Recursos Humanos firma la confirmación de recibido, el superior decide y se emite el documento final. ') + (ya ? 'Los días quedan marcados en los turnos desde ahora.' : 'Al aprobarse queda en los turnos y en la quincena.' + (vac ? '' : ' Si es por horas, queda como comentario de la jornada.'))
     : flujo === 'lista' ? 'Se completa punto por punto. La persona sale de la programación cuando se marca en el caso.'
     : flujo === 'registro' ? 'Solo queda registrado, no pide aprobación. Los turnos se cambian aparte, en Ausencias.'
     : llama ? 'El superior decide. Si lo aprueba, el empleado recibe el documento firmado.'
     : caso ? 'Se avisa al empleado hasta cuándo tendrá respuesta, y al superior para que decida. No cambia los turnos.'
     : c.cat ? 'No cambia los turnos. Solo lo ven Recursos Humanos, los superiores y el usuario maestro de Personal.'
     : (tipo === 'Incapacidad' || tipo === 'Licencia' || tipo === 'Calamidad' ? 'Solo marca los turnos; el caso se abre en Salud y licencias. ' : tipo === 'Suspensión' ? 'Solo marca los turnos; el caso se abre en Procesos disciplinarios. ' : '') + 'Los días quedan marcados en Áreas y turnos, y el turno pasa a un compañero que esté en descanso.';
-  if(directo) $p('frh-ayuda').textContent = evt ? 'No requiere aprobación. Recursos Humanos firma la confirmación y el documento final. Queda en los turnos y en la quincena.' : (desc || frhSimple(flujo) ? $p('frh-ayuda').textContent + ' ' : '') + 'No requiere aprobación: Recursos Humanos continúa con los pasos del caso.';
+  if(directo) $p('frh-ayuda').textContent = evt && (vac || ya) ? 'No requiere aprobación. Recursos Humanos firma el recibido y adjunta el concepto del superior inmediato del colaborador; con ese concepto se emite el documento final.' + (ya ? ' Los días quedan marcados en los turnos desde ahora.' : '') : evt ? 'No requiere aprobación. Recursos Humanos firma la confirmación y el documento final. Queda en los turnos y en la quincena.' : (desc || frhSimple(flujo) ? $p('frh-ayuda').textContent + ' ' : '') + 'No requiere aprobación: Recursos Humanos continúa con los pasos del caso.';
   var pz = caso ? frpDe(tipo) : null;
   if(pz && pz.ev) $p('frh-ayuda').textContent += ' En “Desde” va la fecha de ' + pz.ev.replace(/^(el|la) /, function(x){ return x === 'el ' ? '' : x; }) + ': desde ahí cuentan los plazos.';
   $p('frh-err').textContent = '';
@@ -57371,9 +57440,10 @@ function frcDe(e, m){ return e.adjuntos.filter(function(a){ return a.momento ===
 function frcEvento(e){ return e.flujo === 'evento'; }
 /* Permisos, vacaciones y ausencias: confirmación, decisión y documento final. */
 function frcAus(e){ return e.flujo === 'ausencia'; }
-function frcListo(e){ return (frcEvento(e) || frcAus(e)) && !e.falta.length; }
+function frcListo(e){ return (frcEvento(e) || (frcAus(e) && !e.largo)) && !e.falta.length; }
+function frcVac(e){ return e.tipo === 'Solicitud de vacaciones'; }
 function frcPorFirmar(e){ return frcEvento(e) && !!e.apertura && e.apertura.autoriza === frhUsuario() && !e.apertura.superior; }
-function frcEstado(e){ if(frcEvento(e) || frcAus(e)) return '<span class="frh-est' + (frcListo(e) ? ' ok">Completo' : '">Pendiente') + '</span>'; return '<span class="frh-est' + (e.estado === 'CERRADO' ? ' ok">Cerrado' : '">Abierto') + '</span>'; }
+function frcEstado(e){ if(frcEvento(e) || (frcAus(e) && !e.largo)) return '<span class="frh-est' + (frcListo(e) ? ' ok">Completo' : '">Pendiente') + '</span>'; return '<span class="frh-est' + (e.estado === 'CERRADO' ? ' ok">Cerrado' : '">Abierto') + '</span>'; }
 function frcJefe(u){ return FRH_JEFES[u] || u; }
 /* Pasos que un superior le pide a Recursos Humanos: al generar el caso o al aprobarlo. */
 function frcPidoNuevo(l, boton){
@@ -57408,6 +57478,7 @@ function frcSupLeer(c){ return [].map.call(c.querySelectorAll('.frc-ops input:ch
 function frcGenerado(e){ var x = String(e.registrado || ''), h = x.match(/\b\d{1,2}:\d{2}/); return x ? frcDia(x) + (h ? ', ' + ('0' + h[0]).slice(-5) : '') : ''; }
 function frcDia(x){ return x ? esc(fechaCorta(String(x).slice(0, 10))) : ''; }
 var FRC_DEC = { APROBADO:'Aprobado', COMENTARIOS:'Aprobado con comentarios', RECHAZADO:'Rechazado' };
+var FRC_CONC = { APROBADO:'Favorable', COMENTARIOS:'Favorable con observaciones', RECHAZADO:'No favorable' };
 var FRC_CAUSA = { comun:'Causa común', laboral:'Causa laboral', medico:'Causa médica', na:'Causa: no aplica' };
 /* En qué va, en pocas palabras. */
 function frcVa(e){
@@ -57424,7 +57495,7 @@ function frcPlazo(e){
   /* De lo que falta y ya tiene fecha, lo que vence primero. */
   var q = (e.plazos || []).filter(function(p){ return p.fecha && !p.hecho; }).sort(function(a, b){ return a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : 0; })[0], f = q && q.fecha;
   if(!f) return null;
-  return { fecha:f, nombre:q.nombre, dias:Math.round((new Date(f + 'T12:00:00') - new Date(isoDe(new Date()) + 'T12:00:00')) / 864e5) };
+  return { fecha:f, k:q.k, nombre:q.nombre, dias:Math.round((new Date(f + 'T12:00:00') - new Date(isoDe(new Date()) + 'T12:00:00')) / 864e5) };
 }
 function frcPlazoTxt(e, largo){
   var p = frcPlazo(e); if(!p) return '';
@@ -57442,13 +57513,14 @@ function frcSem(e){
   if(!/^\d{4}-\d{2}-\d{2}$/.test(ini)) return null;
   var d = Math.max(0, dif(ini, isoDe(new Date()))), f = e.ficha || {}, urge = f.modalidad === 'inesperado' || f.causa === 'medico';
   var total = ((e.flujo === 'permiso' || frcAus(e)) && !e.decision && !urge && !(p && p.dias <= FRC_SEM.cerca)) || !p ? FRC_SEM.base : Math.max(1, dif(ini, p.fecha)), x = d * FRC_SEM.base / total;
+  if(p && e.largo && e.decision && (p.k === 'reintegro' || p.k === 'cierre')) x = 0;      /* esperar el regreso no es un atraso: ahí solo cuenta el vencimiento */
   var k = (p && p.dias <= 0) || x >= FRC_SEM.rojo ? 'r' : x >= FRC_SEM.amarillo || (p && p.dias <= FRC_SEM.cerca) ? 'a' : 'v';
   return { k:k, nombre:{ v:'Verde', a:'Amarillo', r:'Rojo' }[k], txt: d > total ? 'Día ' + d : 'Día ' + d + ' de ' + total };
 }
 function frcSemClase(e){ var s = frcSem(e); return s ? ' sem sem-' + s.k : ''; }
 function frcSemTxt(e){ var s = frcSem(e); return s ? '<span class="sem-t" title="Semáforo en ' + s.nombre.toLowerCase() + '"><i></i>' + s.txt + '</span>' : ''; }
 /* El plazo de cada paso del recorrido. */
-var FRP_PASO = { formulario:'formulario', crear:'registro', resuelto:'final', acta:'diligencia', 'final':'documento', baja:'salida', respuesta:'respuesta' };
+var FRP_PASO = { formulario:'formulario', crear:'registro', resuelto:'final', concepto:'decision', acta:'diligencia', 'final':'documento', baja:'salida', respuesta:'respuesta' };
 function frpPaso(e, k){
   k = frcEvento(e) && k === 'crear' ? 'formulario' : FRP_PASO[k] || k.replace(/^pto-/, 'punto-');
   return (e.plazos || []).filter(function(p){ return p.k === k && p.fecha; })[0] || null;
@@ -57462,7 +57534,7 @@ function frpChip(e, k){
 function frpDe(tipo){ return (FRH.plazos || []).filter(function(g){ return g.tipos.indexOf(tipo) > -1; })[0] || null; }
 function frpTxt(p, ev){
   var n = p[3], desde = { recibido:'desde que se recibe la solicitud', inicio:'desde ' + (ev || 'la fecha del evento'), fin:'después de la fecha final', decision:'después de la decisión', citacion:'desde la citación',
-    acta:'después del acta firmada', documento:'después del documento final', entrega:'después de la entrega', soporte:'después del soporte', cierre:'después del cierre' }[p[2]];
+    acta:'después del acta firmada', documento:'después del documento final', entrega:'después de la entrega', soporte:'después del soporte', cierre:'después del cierre', 'final':'después del documento final', reintegro:'después de la fecha de reintegro' }[p[2]];
   if(!n) return 'El mismo día' + (ev ? (' de ' + ev).replace('de el ', 'del ') : '');
   return (p[4] === 'm' ? 'Mínimo ' : '') + n + (n === 1 ? ' día ' : ' días ') + (p[4] === 'h' ? (n === 1 ? 'hábil ' : 'hábiles ') : p[4] === 'm' ? 'hábiles completos ' : 'calendario ') + (p[4] === 'a' ? 'antes de la fecha en que empieza' : desde);
 }
@@ -57560,9 +57632,19 @@ function frcPasosBase(e){
   }
   if(frcAus(e)){
     var a1 = (e.apertura || {}).rh, a2 = (e.fin || {}).rh;
-    Object.assign(p[0], { corto:'Recibido', txt:'Confirmación de recibido', quien:f.directo ? frcJefe(f.directo) + ' y ' + RH : RH, ok:!!a1, dato:a1 ? 'Firmada el ' + frcDia(a1.fecha) : 'Falta la firma de ' + RH });
+    if(e.largo && !frcVac(e)) mas.unshift({ k:'soporte', i:'clip', momento:'caso', punto:{ k:'soporte', motivo:e.sinSoporte }, adj:frcDe(e, 'caso'), corto:'Soporte', txt:'Soporte', quien:RH, ok:!!e.soporte, dato:e.soporte ? (e.sinSoporte ? 'Sin soporte, ' : 'Hecho el ') + frcDia(e.soporte) : '', des:'Adjunte el soporte de la ausencia o deje constancia de que no lo hay.', obs:[['Sin soporte', e.sinSoporte]], correos:[] });
+    if(e.largo && f.directo && (e.concepto || !dec)){          /* si lo aprobó una redirección, no lleva concepto */
+      var cn = e.concepto;
+      decide = [{ k:'concepto', i:'nota', corto:'Concepto', txt:'Concepto del superior inmediato', quien:RH, ok:!!cn, no:!!cn && cn.resultado === 'RECHAZADO', dato:cn ? 'Registrado el ' + frcDia(cn.fecha) : '', des:'De este concepto sale el documento final.', correos:cn ? [correo('contabilidad', null, 'Contabilidad')] : [] }];
+    }
+    if(e.largo && !frcVac(e)) decide.unshift(mas.shift());
+    Object.assign(p[0], { corto:'Recibido', txt:'Confirmación de recibido', quien:f.directo ? frcJefe(f.directo) + ' y ' + RH : RH, ok:!!a1, dato:a1 ? 'Firmada el ' + frcDia(a1.fecha) : 'Falta la firma de ' + RH, des:e.largo && frcVac(e) ? 'Verifique los días pendientes y el reemplazo. Quedan en el documento.' : '' });
     p.push.apply(p, decide.concat(mas));
     p.push({ k:'resuelto', i:'hoja', corto:'Documento final', txt:'Documento final', quien:RH, ok:!!a2, dato:a2 ? 'Firmado el ' + frcDia(a2.fecha) : e.fin ? 'Falta la firma de ' + RH : '', des:'', correos:[correo('final', null, e.nombre), correo('contabilidad', null, 'Contabilidad')] });
+    if(e.largo){
+      if(frcVac(e) && !(dec && dec.resultado === 'RECHAZADO')) p.push({ k:'reintegro', i:'fecha', corto:'Reintegro', txt:'Reintegro', quien:RH, ok:!!e.reintegro, dato:e.reintegro ? 'Volvió el ' + frcDia(e.reintegro.dia) : f.form.reintegro ? 'Previsto para el ' + frcDia(f.form.reintegro) : '', des:'', obs:[['Observaciones', (e.reintegro || {}).obs]], correos:[] });
+      p.push({ k:'cierre', i:'candado', corto:cerrado ? 'Cerrado' : 'Cerrar', txt:cerrado ? 'Caso cerrado' : 'Cerrar el caso', quien:RH, ok:cerrado, dato:cerrado ? 'Cerrado el ' + frcDia(e.cerrado) : '', des:'', correos:[] });
+    }
     var vu = -1; p.forEach(function(x, i){ if(vu < 0 && !x.ok) vu = i; });
     p.va = vu; return p;
   }
@@ -57768,8 +57850,10 @@ function frcApertura(e, fin){
     var f = a[x[0]]; return esc(x[1]) + ': ' + (f ? 'firmado el ' + frcDia(f.fecha) : 'sin firmar'); }).join('<br>') + '</p>';
   var rol = !propia || e.estado !== 'ABIERTO' ? '' : !a[propia] ? propia : !a.otro ? 'otro' : '';
   if(!rol) return h;
-  var fijo = rol === 'otro' ? a.segundo : yo.nombre || (rol === 'superior' ? frcJefe(dir) : '');
-  return h + '<details class="frc-det" id="frc-ap"' + (frcAus(e) && rol === 'rh' ? ' open' : '') + '><summary>' + (a.autoriza ? 'Firmar formulario' : !frcAus(e) ? 'Firmar documento de apertura' : rol === 'otro' ? 'Firma del colaborador (opcional)' : fin ? 'Firmar documento final' : 'Firmar confirmación') + '</summary><div class="frc-form" id="frc-firma" data-ap="' + (fin ? 'final' : 'apertura') + '" data-rol="' + rol + '">' +
+  var fijo = rol === 'otro' ? a.segundo : yo.nombre || (rol === 'superior' ? frcJefe(dir) : ''), fv = (e.ficha || {}).form || {};
+  var verifica = e.largo && frcVac(e) && !fin && rol === 'rh' ? '<dl class="frc-datos"><div><dt>Período causado</dt><dd>Del ' + frdLarga(fv.pdesde) + ' al ' + frdLarga(fv.phasta) + '</dd></div><div><dt>Días solicitados</dt><dd>' + esc(String(fv.dias)) + '</dd></div></dl>' +
+    '<label for="frc-v-dias">Días de vacaciones pendientes</label><input type="number" id="frc-v-dias" min="0" max="200" step="0.01" inputmode="decimal"><label for="frc-v-reem">Reemplazo (opcional)</label><input type="text" id="frc-v-reem" maxlength="80" value="' + esc(fv.reemplazo || '') + '">' : '';
+  return h + '<details class="frc-det" id="frc-ap"' + (frcAus(e) && rol === 'rh' ? ' open' : '') + '><summary>' + (a.autoriza ? 'Firmar formulario' : !frcAus(e) ? 'Firmar documento de apertura' : rol === 'otro' ? 'Firma del colaborador (opcional)' : fin ? 'Firmar documento final' : 'Firmar confirmación') + '</summary><div class="frc-form" id="frc-firma" data-ap="' + (fin ? 'final' : 'apertura') + '" data-rol="' + rol + '">' + verifica +
     (fijo ? '<input type="hidden" id="frc-fnom" value="' + esc(fijo) + '"><p class="frc-quien"><b>' + esc(fijo) + '</b>' + esc(rol === 'otro' ? a.cargo : yo.cargo || (rol === 'rh' ? 'Recursos Humanos' : 'Superior que autoriza')) + '</p>' :
       '<label for="frc-fnom">Nombre de quien firma</label><input type="text" id="frc-fnom" maxlength="80" autocomplete="off">') +
     '<canvas id="frc-cv" width="900" height="270" aria-label="Espacio para firmar con el dedo o el mouse"></canvas>' +
@@ -57797,13 +57881,32 @@ function frcPanel(e, p, pasos){
       ['Modalidad', f.modalidad ? (f.modalidad === 'inesperado' ? 'Inesperado' : 'Programado, con ' + f.antelacion + (f.antelacion === 1 ? ' día' : ' días') + ' de anticipación') : ''], ['Causa', f.causa && !(f.form && f.causa === 'na') ? FRC_CAUSA[f.causa].replace(/^Causa:? /i, '') : ''],
       ['Horario', f.form && f.form.sale ? 'De ' + f.form.sale + ' a ' + f.form.regresa : ''], ['Período causado', f.form && f.form.pdesde ? 'Del ' + frdLarga(f.form.pdesde) + ' al ' + frdLarga(f.form.phasta) : ''],
       ['Días hábiles', f.form && f.form.dias ? String(f.form.dias) : ''], ['Reintegro', f.form && f.form.reintegro ? fechaCorta(f.form.reintegro) : ''], ['Reemplazo', f.form && f.form.reemplazo],
-      ['Recibida', f.recibido ? fechaCorta(f.recibido) + (f.medio ? ', por ' + f.medio : '') : ''], ['Solicita', f.lider], frcEvento(e) ? ['Autoriza', frcJefe(f.superior)] : f.directo ? ['Aprobación', 'No requiere, lo generó ' + frcJefe(f.directo)] : ['Decide', f.superior ? frcNombres(frcJefesDe(e)) : ''], ['Copia a', (f.copia || []).map(frcJefe).join(' y ')], ['Creado por', e.quien + ', ' + frcDia(e.registrado)], [frcEvento(e) ? 'Generado hace' : abierto ? 'Abierto hace' : 'Se cerró en', frcDias(e) + (frcDias(e) === 1 ? ' día' : ' días')]];
+      ['Recibida', f.recibido ? fechaCorta(f.recibido) + (f.medio ? ', por ' + f.medio : '') : ''], ['Solicita', f.lider], frcEvento(e) ? ['Autoriza', frcJefe(f.superior)] : f.directo ? ['Aprobación', e.largo ? 'Según el concepto del superior inmediato' : 'No requiere, lo generó ' + frcJefe(f.directo)] : ['Decide', f.superior ? frcNombres(frcJefesDe(e)) : ''], ['Copia a', (f.copia || []).map(frcJefe).join(' y ')], ['Creado por', e.quien + ', ' + frcDia(e.registrado)], [frcEvento(e) ? 'Generado hace' : abierto ? 'Abierto hace' : 'Se cerró en', frcDias(e) + (frcDias(e) === 1 ? ' día' : ' días')]];
     h = '<dl class="frc-datos">' + d.filter(function(x){ return x[1]; }).map(function(x){ return '<div><dt>' + x[0] + '</dt><dd>' + esc(x[1]) + '</dd></div>'; }).join('') + '</dl>' +
-      (['permiso', 'solicitud', 'registro', 'evento', 'ausencia'].indexOf(e.flujo) > -1 ? '' : filas(frcDe(e, 'caso'))) + filas(frcDe(e, 'documento').filter(function(x){ return x.nota === titulos[0] || x.nota === 'Recibido de solicitud'; }).slice(-1)) + frcApertura(e) + (frcEvento(e) || frcAus(e) ? filas(frcDe(e, 'caso')) + (mueve ? '<details class="frc-det"><summary>Agregar soporte (opcional)</summary>' + frcFotosForma({ momento:'caso', boton:'Agregar soporte' }) + '</details>' : '') : '') + (mueve ? '<button type="button" class="frc-quitar" id="frc-quitar">' + (frcEvento(e) ? 'Quitar evento' : 'Quitar caso') + '</button>' : '');
+      (['permiso', 'solicitud', 'registro', 'evento', 'ausencia'].indexOf(e.flujo) > -1 ? '' : filas(frcDe(e, 'caso'))) + filas(frcDe(e, 'documento').filter(function(x){ return x.nota === titulos[0] || x.nota === 'Recibido de solicitud'; }).slice(-1)) + frcApertura(e) + (frcEvento(e) || (frcAus(e) && !(e.largo && !frcVac(e))) ? filas(frcDe(e, 'caso')) + (mueve ? '<details class="frc-det"><summary>Agregar soporte (opcional)</summary>' + frcFotosForma({ momento:'caso', boton:'Agregar soporte' }) + '</details>' : '') : '') + (mueve ? '<button type="button" class="frc-quitar" id="frc-quitar">' + (frcEvento(e) ? 'Quitar evento' : 'Quitar caso') + '</button>' : '');
   }
   else if(p.k === 'resuelto'){
-    if(!e.fin) h = primero(e.decision ? p.k : f.directo ? 'crear' : 'decision');
+    if(!e.fin) h = primero(e.decision ? p.k : e.largo ? pasos[pasos.va].k : f.directo ? 'crear' : 'decision');
     else h = filas(frcDe(e, 'documento').filter(function(x){ return x.nota === e.fin.titulo; }).slice(-1)) + frcApertura(e, true);
+  }
+  else if(p.k === 'concepto'){
+    var cn = e.concepto, antes = pasos.slice(0, pasos.indexOf(p)).filter(function(x){ return !x.ok; })[0];
+    if(cn) h = '<div class="frc-dec ' + cn.resultado.toLowerCase() + '"><b>' + FRC_CONC[cn.resultado] + '</b>, ' + esc(cn.nombre) + ', superior inmediato' + (cn.obs ? '<p>' + esc(cn.obs) + '</p>' : '') + '</div>' + filas(frcDe(e, 'concepto'));
+    else if(!mueve) h = espera(p.quien);
+    else if(antes) h = primero(antes.k);
+    else h = filas(frcDe(e, 'concepto')) + '<div class="frc-form" id="frc-concepto"><label for="frc-cc-n">Superior inmediato del colaborador</label><input type="text" id="frc-cc-n" maxlength="80" autocomplete="off">' +
+      frcTejas('frc-cc', [['APROBADO', 'Favorable', 'ok', 'bien'], ['COMENTARIOS', 'Favorable con notas', 'nota', 'ojo'], ['RECHAZADO', 'No favorable', 'no', 'mal']], 'Concepto') +
+      '<label for="frc-cc-o">Observaciones</label><textarea id="frc-cc-o" rows="3" maxlength="1500"></textarea>' + frcFotos() + '<button type="button" class="frc-b si" id="frc-cc-si">Registrar concepto</button></div>';
+  }
+  else if(p.k === 'reintegro'){
+    if(p.ok) h = '';
+    else if(!mueve) h = espera(p.quien);
+    else if(!(e.fin && e.fin.rh)) h = primero(pasos[pasos.va].k);
+    else if(isoDe(new Date()) <= e.desde) h = '<p class="frc-me">Se registra cuando el colaborador vuelva.</p>';
+    else h = '<div class="frc-form"><label for="frc-re-d">Fecha en que volvió</label><input type="date" id="frc-re-d" min="' + esc(sumarDias(e.desde, 1)) + '" max="' + isoDe(new Date()) + '" value="' + (f.form.reintegro <= isoDe(new Date()) ? esc(f.form.reintegro) : '') + '"><label for="frc-re-o">Observaciones (opcional)</label><textarea id="frc-re-o" rows="2" maxlength="1500"></textarea><button type="button" class="frc-b si" id="frc-re-si">Registrar reintegro</button></div>';
+  }
+  else if(e.largo && p.k === 'decision' && !dec && !e.pendiente){
+    var fal = pasos[pasos.va]; h = fal.k === 'decision' ? espera(p.quien) : primero(fal.k);
   }
   else if(p.k === 'decision' || p.k === 'redir'){
     var rd = p.k === 'redir', mia = !!frcMio(e) && rd === !!e.redir, jf = rd ? e.redir.jefes : frcJefesDe(e), varios = jf.length > 1 && (rd || e.solicitud);
@@ -57900,7 +58003,7 @@ function frcPanel(e, p, pasos){
     else if(mueve && !(p.docs) && !(p.punto && p.punto.motivo)){
       var forma = frcFotosForma({ momento:p.momento, grupo:p.momento === 'caso' || p.momento === 'entrega' ? '' : p.grupo || (p.pedido ? '' : frcNuevoGrupo()), pedido:p.pedido ? p.pedido.id : '', boton:p.ok ? 'Agregar' : 'Completar paso', obs:!p.ok && p.momento === 'seguimiento' });
       h += p.ok ? '<details class="frc-det"><summary>Agregar más capturas</summary>' + forma + '</details>' : forma;
-      if(p.punto && !p.ok) h += '<details class="frc-det"><summary>No aplica en este caso</summary><div class="frc-form"><label for="frc-na-t">Motivo</label><textarea id="frc-na-t" rows="2" maxlength="500"></textarea><button type="button" class="frc-b" id="frc-na" data-k="' + esc(p.punto.k) + '">Marcar como no aplica</button></div></details>';
+      if(p.punto && !p.ok) h += '<details class="frc-det"><summary>' + (p.k === 'soporte' ? 'No hay soporte' : 'No aplica en este caso') + '</summary><div class="frc-form"><label for="frc-na-t">Motivo</label><textarea id="frc-na-t" rows="2" maxlength="500"></textarea><button type="button" class="frc-b" id="frc-na" data-k="' + esc(p.punto.k) + '">' + (p.k === 'soporte' ? 'Dejar constancia' : 'Marcar como no aplica') + '</button></div></details>';
     }
     else if(!hay.length && !p.docs && !p.ok) h = espera(p.quien);
   }
@@ -58036,6 +58139,27 @@ function frcEnganchar(e){
     if(!m) return err('Escriba por qué no aplica.');
     mandar(this, { accion:'perCasoNoAplica', punto:this.dataset.k, motivo:m });
   });
+  on('frc-cc-si', function(){
+    var b = this, v = marcada('frc-cc'), n = $p('frc-cc-n').value.trim(), o = $p('frc-cc-o').value.trim(), ya = frcDe(e, 'concepto').length, l = frcFotosLeer($p('frc-concepto'), !ya);
+    if(!v) return err('Elija el concepto.');
+    if(!n) return err('Escriba el nombre del superior inmediato.');
+    if(v !== 'APROBADO' && !o) return err('Escriba las observaciones del concepto.');
+    if(typeof l === 'string') return err(l);
+    if(!confirm('¿Registrar el concepto ' + FRC_CONC[v].toLowerCase() + '? El documento final saldrá ' + (v === 'RECHAZADO' ? 'denegado' : 'aprobado') + '. No se podrá cambiar.')) return;
+    frcHacer(b, async function(){
+      if(l.length){
+        var d = await frcSubirTodas({ accion:'perCasoAdjuntar', id:e.id, momento:'concepto' }, l, function(t){ b.textContent = t; });
+        if(d.aviso) return d;
+        FRH.eventos = d.eventos || FRH.eventos; b.textContent = 'Guardando…';
+      }
+      return pedir({ accion:'perCasoConcepto', token:_authToken || '', id:e.id, resultado:v, nombre:n, obs:o }, 180);
+    });
+  });
+  on('frc-re-si', function(){
+    var d = $p('frc-re-d').value;
+    if(!d) return err('Falta la fecha de reintegro.');
+    mandar(this, { accion:'perCasoReintegro', dia:d, obs:$p('frc-re-o').value.trim() });
+  });
   on('frc-edita', function(){ FRC_EDITA = e.id; frcPintar(); });
   /* Citación */
   var avisa = function(){
@@ -58074,9 +58198,10 @@ function frcEnganchar(e){
       var c = $p('frc-firma').dataset, nombre = $p('frc-fnom').value.trim();
       if($p('frc-acta') && frcActaCambio(e)) return err('Guarde los cambios del acta antes de firmar.');
       if(!nombre) return err('Falta el nombre de quien firma.');
+      if($p('frc-v-dias') && !(Number($p('frc-v-dias').value) >= 0 && $p('frc-v-dias').value !== '')) return err('Escriba los días de vacaciones pendientes.');
       if(pad.vacio()) return err('Falta la firma.');
       if(!confirm('¿Agregar la firma de ' + nombre + '? No se podrá cambiar ni quitar.')) return;
-      mandar(this, { accion:c.ap ? 'perCasoAperturaFirmar' : 'perCasoActaFirmar', doc:c.ap || '', n:Number(c.n), rol:c.rol, nombre:nombre, firma:$p('frc-cv').toDataURL('image/png') });
+      mandar(this, { accion:c.ap ? 'perCasoAperturaFirmar' : 'perCasoActaFirmar', doc:c.ap || '', n:Number(c.n), rol:c.rol, nombre:nombre, firma:$p('frc-cv').toDataURL('image/png'), pendientes:$p('frc-v-dias') ? $p('frc-v-dias').value : undefined, reemplazo:$p('frc-v-reem') ? $p('frc-v-reem').value.trim() : undefined });
     });
   }
   on('frc-pide', function(){
@@ -58409,7 +58534,7 @@ function frhGuardar(){
   FRH.guardando = true; b.disabled = true; b.textContent = 'Guardando…'; err.textContent = '';
   var cat = frhCat(FRH.clase, tipo), evento = { accion:'perEventoGuardar', token:_authToken || '', categoria:cat, tipo:tipo, clave: clave === '*' ? '' : clave, desde:desde, hasta:hasta, nota:nota };
   Object.assign(evento, mas);
-  (esCaso ? frcCrear(evento, files, function(t){ b.textContent = t; }) : pedir(cat ? evento : { accion:'perNovedadGuardar', clave:clave, tipo:tipo, desde:desde, hasta:hasta, nota:nota }, 120))
+  (esCaso ? frcCrear(evento, files, function(t){ b.textContent = t; }) : pedir(cat ? evento : { accion:'perNovedadGuardar', token:_authToken || '', clave:clave, tipo:tipo, desde:desde, hasta:hasta, nota:nota }, 120))
     .then(function(d){
       FRH.guardando = false;
       if(cat) FRH.eventos = d.eventos || FRH.eventos;
@@ -58438,7 +58563,7 @@ function frhQuitar(id, boton){
   var e = frhLista().filter(function(x){ return x.id === id; })[0];
   if(!e || !confirm('¿Quitar ' + e.tipo + ' de ' + e.nombre + '?' + (e.evento ? '' : '\nLos turnos que ya se repartieron quedan como están.'))) return;
   boton.disabled = true; boton.textContent = '…';
-  pedir(e.evento ? { accion:'perEventoBorrar', token:_authToken || '', id:id } : { accion:'perNovedadBorrar', id:id })
+  pedir(e.evento ? { accion:'perEventoBorrar', token:_authToken || '', id:id } : { accion:'perNovedadBorrar', token:_authToken || '', id:id })
     .then(function(d){
       if(e.evento) FRH.eventos = d.eventos || [];
       if(!e.evento || d.novedades) { P.novedades = d.novedades || P.novedades; guardarLocal(); pintar(); }
