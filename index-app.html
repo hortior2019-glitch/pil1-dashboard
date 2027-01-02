@@ -5385,6 +5385,23 @@ html.mapa-expandido #salir-solo-panel{top:auto;bottom:16px;right:auto;left:50%;t
 #panel-mapa .ley-item,#panel-mapa .ley-act{display:inline-block;width:10px;height:10px;margin-right:4px;vertical-align:-1px}
 #panel-mapa .ley-item{background:#2563a8;border-radius:2px}
 #panel-mapa .ley-gente{display:inline-block;width:10px;height:10px;margin-right:4px;vertical-align:-1px;border-radius:2px;background:#2c5c42}
+#panel-mapa .ley-mov{display:inline-block;width:10px;height:10px;margin-right:4px;vertical-align:-1px;border-radius:2px;background:#8b6914}
+#panel-mapa .marca-mov{pointer-events:none}
+#panel-mapa .z .marca-mov rect{fill:#8b6914;stroke:#fff;stroke-width:1}
+#panel-mapa .z .marca-mov text{font-size:7px;font-weight:800;fill:#fff;text-anchor:middle;dominant-baseline:central}
+#panel-mapa .mov-caja{border:1px solid #dccb9a;background:#faf5e6;border-radius:6px;padding:8px 10px;margin:8px 0 10px;font-size:12.5px;color:#3b3118}
+#panel-mapa .mov-caja .t{font-size:12.5px;font-weight:800;letter-spacing:.4px;text-transform:uppercase;color:#6b4f0c;margin-bottom:2px}
+#panel-mapa .mov-caja .traza-lista li{border-left-color:#8b6914;background:#fff}
+#panel-mapa .mov-caja .traza-lista li.sin{border-left-color:#a1a1aa}
+#panel-mapa .mov-caja .traza-lista b i{font-style:normal}
+#panel-mapa .mov-caja details summary{cursor:pointer;font-weight:700;color:#6b4f0c;padding:10px 0 6px}
+#panel-mapa .mov-viaje{display:flex;gap:10px;align-items:center;padding:7px 0;border-top:1px solid #ecdfb9}
+#panel-mapa .mov-viaje .tz-img{flex:0 0 64px;width:64px;height:56px;border-radius:5px;overflow:hidden;display:block;background:#eee}
+#panel-mapa .mov-viaje .tz-img.sin-foto{display:flex;align-items:center;justify-content:center;font-size:10px}
+#panel-mapa .mov-viaje .tz-img img{width:100%;height:100%;object-fit:cover;display:block}
+#panel-mapa .mov-viaje div{min-width:0;flex:1}
+#panel-mapa .mov-viaje b,#panel-mapa .mov-viaje small{display:block}
+#panel-mapa .mov-viaje small{font-size:11.5px;color:#5c5136}
 #panel-mapa .marca-gente{pointer-events:none}
 #panel-mapa .z .marca-gente rect{fill:#2c5c42;stroke:#fff;stroke-width:1.4}
 #panel-mapa .z .marca-gente text{font-size:8px;font-weight:800;fill:#fff;text-anchor:middle;dominant-baseline:central}
@@ -6458,6 +6475,7 @@ a.act-sinfoto{color:#1c5636;border-style:solid;border-color:#1c5636}
     <label class="mapa-ver" title="El triángulo naranja de las áreas: novedades reportadas que nadie ha resuelto"><input type="checkbox" id="mapaVerNov" checked> <span class="ley-nov"></span>Novedades</label>
     <label class="mapa-ver" title="Cuánta gente se desempeña en cada área (pestaña Personal)"><input type="checkbox" id="mapaVerGente" checked> <span class="ley-gente"></span>Personal</label>
     <label class="mapa-ver" title="Qué material se depositó en cada sección, con los mismos filtros de Ingreso por Cliente (periodo, fechas, horas y operaciones)"><input type="checkbox" id="mapaVerTraza" checked> <span class="ley-traza"></span>Trazabilidad</label>
+    <label class="mapa-ver" title="Paladas que salieron de cada pila o área en viajes internos, en el mismo periodo"><input type="checkbox" id="mapaVerMov" checked> <span class="ley-mov"></span>Viajes internos</label>
   </div>
 
   <div class="mapa-area">
@@ -16972,11 +16990,12 @@ function _flotaToneladas(){
 }
 
 const PREOP_API = 'https://script.google.com/macros/s/AKfycbwq-8IIio1eJCjdyqgsXkZd1vNlHDClJM9uOPBUq_ztwYmjOwrQspnYxivnKI-D6o1zuw/exec';
-var _vintPre = [];
+var _vintPre = [], _vintPreT = 0;
 async function _cargarVintPreop(){
+  _vintPreT = Date.now();
   try {
     const d = await fetchJSONTolerante(PREOP_API + '?action=viajesInternos', { redirect:'follow' });
-    if (d && Array.isArray(d.viajes)) { _vintPre = d.viajes; _flVintPintar(); }
+    if (d && Array.isArray(d.viajes)) { _vintPre = d.viajes; _flVintPintar(); if (window.mapaMovActualizar) window.mapaMovActualizar(); }
   } catch (e) { console.error('viajes internos del preoperacional:', e); }
 }
 function _flVintHTML(){
@@ -17003,11 +17022,11 @@ function _flVintHTML(){
                sec: x.paladas ? { valor: x.paladas, max: maxP, color: '#8b6914', texto: pal(x.paladas) } : null };
     }), filas.length ? filas[0].viajes : 0, '#1c5636', function(n){ return fmt(n); }) +
     (ult.length ? '<details class="fl-vint-det"><summary>Últimos viajes internos</summary><div class="fl-scroll">' +
-      '<table class="fl-tabla fl-vint-t"><thead><tr><th>Fecha</th><th>Placa</th><th>Conductor</th><th>Paladas</th><th>Foto</th></tr></thead><tbody>' +
+      '<table class="fl-tabla fl-vint-t"><thead><tr><th>Fecha</th><th>Placa</th><th>Conductor</th><th>Paladas</th><th>Salida</th><th>Foto</th></tr></thead><tbody>' +
       ult.map(function(v){
         return '<tr><td>' + _flEsc(_fmtFechaVeh(v.fs)) + ' <em>' + _flEsc(v.hs || '') + '</em></td>' +
           '<td>' + _flEsc(v.placa) + '</td><td>' + _flEsc(v.conductor || '') + '</td>' +
-          '<td>' + (v.paladas ? fmt(v.paladas) : '—') + '</td>' +
+          '<td>' + (v.paladas ? fmt(v.paladas) : '—') + '</td><td>' + _flEsc(v.origen || '—') + '</td>' +
           '<td class="fl-foto">' + _fotoComb(v.foto, v.placa + ' · viaje interno') + '</td></tr>';
       }).join('') + '</tbody></table></div></details>' : '') +
   '</div>';
@@ -17023,7 +17042,7 @@ function verHistorialVint(){
     '<div class="vint-fil">' +
       '<label>Desde<input id="vint-desde" type="date" value="' + (fechas[0] || '') + '" onchange="renderHistorialVint()"></label>' +
       '<label>Hasta<input id="vint-hasta" type="date" value="' + (fechas[fechas.length - 1] || '') + '" onchange="renderHistorialVint()"></label>' +
-      sel('vint-placa', 'Placa', 'placa') + sel('vint-cond', 'Conductor', 'conductor') +
+      sel('vint-placa', 'Placa', 'placa') + sel('vint-cond', 'Conductor', 'conductor') + sel('vint-nave', 'Nave de salida', 'origen') +
     '</div><div id="vint-tabla"></div>');
   renderHistorialVint();
 }
@@ -17033,9 +17052,9 @@ function renderHistorialVint(tope){
   if (!caja) return;
   tope = tope || VINT_TOPE;
   var val = function(id){ return (document.getElementById(id) || {}).value || ''; };
-  var d = val('vint-desde'), h = val('vint-hasta'), p = val('vint-placa'), c = val('vint-cond');
+  var d = val('vint-desde'), h = val('vint-hasta'), p = val('vint-placa'), c = val('vint-cond'), na = val('vint-nave');
   var filas = _vintPre.filter(function(v){
-    return (!d || v.fs >= d) && (!h || v.fs <= h) && (!p || v.placa === p) && (!c || v.conductor === c);
+    return (!d || v.fs >= d) && (!h || v.fs <= h) && (!p || v.placa === p) && (!c || v.conductor === c) && (!na || v.origen === na);
   }).sort(function(a, b){ return (b.fs + b.hs).localeCompare(a.fs + a.hs); });
   var pal = filas.reduce(function(s, v){ return s + (Number(v.paladas) || 0); }, 0);
   caja.innerHTML = !filas.length ? '<div class="vint-res">Sin viajes internos con esos filtros.</div>' :
@@ -17045,6 +17064,7 @@ function renderHistorialVint(tope){
       var n = Number(v.paladas) || 0;
       return '<div class="vint-fila">' + _fotoComb(v.foto, v.placa + ' · ' + _fmtFechaVeh(v.fs) + ' ' + v.hs) +
         '<div><b>' + _flEsc(v.placa) + '</b><span>' + _flEsc(v.conductor || '') + '</span>' +
+          (v.origen ? '<span>Salida: ' + _flEsc(v.origen) + '</span>' : '') +
           (/^-?[\d.]+,-?[\d.]+$/.test(v.ubicacion || '') ? '<a href="https://www.google.com/maps?q=' + v.ubicacion + '" target="_blank" rel="noopener">Ver ubicación</a>' : '') + '</div>' +
         '<div class="vint-der"><b>' + fmt(n) + (n === 1 ? ' palada' : ' paladas') + '</b><span>' + _flEsc(_fmtFechaVeh(v.fs)) + ' · ' + _flEsc(v.hs) + '</span></div></div>';
     }).join('') +
@@ -44594,6 +44614,8 @@ function pintar(){
   var ver3D    = true;   
   var TZ = null;
   if(trazaActiva()){ try { TZ = trazaCalcular(); } catch(e) { console.warn('Trazabilidad:', e); } }
+  var MV = null;
+  if(movActiva()){ try { MV = movCalcular(); } catch(e) { console.warn('Viajes internos:', e); } }
   var elegida  = (BORRADOR && BORRADOR.zonas && BORRADOR.zonas.length) ? BORRADOR : RESALTE;
 
   var partes = [];
@@ -44720,11 +44742,13 @@ function pintar(){
           if(nomV){
             g.push(textoPilaDerecho(nomV, vx + paso/2, z.y + z.h/2, paso - 3, z.h - 8));
           }
+          if(MV && MV.lugares[z.id + '|' + v]) g.push(movMarca(MV.lugares[z.id + '|' + v], vx + paso/2, z.y + z.h/2 + 11));
         }
       }
       if(z.puntos) g.push('</g>');
     }
 
+    if(MV && MV.lugares[z.id + '|']) g.push(movMarca(MV.lugares[z.id + '|'], z.x + z.w/2, z.y + z.h - 7));
     if(SEL.zona === z.id && !SEL.vano && !z.puntos && z.forma !== 'circulo' && z.w && z.h){
       var lado = Math.max(5, Math.min(15, Math.min(z.w, z.h) * 0.3));
       [[z.x, z.y, 1, 1], [z.x + z.w, z.y, -1, 1],
@@ -45165,6 +45189,108 @@ function trazaInsertar(p, zonaId, vano){
   if(ancla && ancla.nextSibling) p.insertBefore(div, ancla.nextSibling); else p.appendChild(div);
 }
 
+/* ── Viajes internos: lo que SALIÓ de cada pila o área ──
+   Los datos son los de Vehículos Carga (_vintPre). El periodo es el mismo
+   de la trazabilidad; la operación no aplica: un viaje interno no tiene. */
+function movActiva(){ var c = $m('mapaVerMov'); return !!(c && c.checked); }
+function movPal(n){ return n.toLocaleString('es-CO') + (n === 1 ? ' palada' : ' paladas'); }
+function movViajes(n){ return n.toLocaleString('es-CO') + (n === 1 ? ' viaje' : ' viajes'); }
+function movFiltro(){ var f = trazaFiltros(); f.op = ''; f.ops = []; return f; }
+function movEtiqueta(){ return trazaEtiquetaFiltro(movFiltro()).replace(' · todas las operaciones', ''); }
+function movCalcular(){
+  var dic = trazaDiccionario(), R = { lugares: {}, sin: {}, viajes: 0, paladas: 0 };
+  var filas = (typeof _vintPre !== 'undefined' ? _vintPre : []).filter(function(v){ return v.fs; })
+    .map(function(v){ return { f: v.fs + ' ' + (v.hs || '00:00'), v: v }; });
+  trazaFilas(movFiltro(), { filas: filas }).forEach(function(r){
+    var v = r.v, n = trazaNorm(v.origen), lugar = n && dic[TRAZA_ALIAS[n] || n];
+    var k = lugar ? lugar.zona + '|' + (lugar.vano || '') : (v.origen || 'Sin nave de salida');
+    var dest = lugar ? R.lugares : R.sin;
+    var x = dest[k] || (dest[k] = { nombre: lugar ? lugar.nombre : k, zona: lugar ? lugar.zona : '', vano: lugar ? lugar.vano : null, viajes: 0, paladas: 0, lista: [] });
+    var p = Number(v.paladas) || 0;
+    x.viajes++; x.paladas += p; x.lista.push(v);
+    R.viajes++; R.paladas += p;
+  });
+  return R;
+}
+function movMarca(x, cx, cy){
+  var t = String(x.paladas), w = Math.max(11, t.length * 4.6 + 5);
+  return '<g class="marca-mov"><rect x="' + (cx - w/2) + '" y="' + (cy - 5) + '" width="' + w + '" height="10" rx="3"></rect>' +
+    '<text x="' + cx + '" y="' + (cy + 0.4) + '">' + t + '</text></g>';
+}
+function movListaHtml(x){
+  var l = x.lista.slice().sort(function(a, b){ return (b.fs + b.hs).localeCompare(a.fs + a.hs); });
+  var ver = l.slice(0, 30);
+  return ver.map(function(v){
+    var fecha = v.fs.split('-').reverse().join('/') + ' ' + (v.hs || '');
+    return '<div class="mov-viaje">' + cajaFoto(v.foto, 'tz-img', v.placa + ' · ' + fecha) +
+      '<div><b>' + esc(v.placa) + ' · ' + movPal(Number(v.paladas) || 0) + '</b><small>' + esc(v.conductor || '') + '</small><small>' + esc(fecha) + '</small></div></div>';
+  }).join('') + (l.length > ver.length ? '<div class="traza-filtro">Se muestran los 30 más recientes. Los demás están en Vehículos, Historial y fotos.</div>' : '');
+}
+/* La caja de un lugar (zonaId) o, sin lugar, el resumen de toda la planta. */
+function movCaja(zonaId, vano){
+  var R = movCalcular(), h = '<div class="t">' + (zonaId ? 'Salió de aquí' : 'Viajes internos · salidas') + '</div>';
+  if(zonaId){
+    var x = R.lugares[zonaId + '|' + (vano || '')];
+    if(!x && !esSeccionDescargue(zonaId, vano)) return null;
+    h += x ? '<b>' + movPal(x.paladas) + '</b> · ' + movViajes(x.viajes) + '<details><summary>Ver viajes</summary>' + movListaHtml(x) + '</details>' : 'Nada en este periodo.';
+  } else {
+    var ord = function(o){ return Object.keys(o).map(function(k){ return o[k]; }).sort(function(a, b){ return b.paladas - a.paladas; }); };
+    var fila = function(x){
+      return '<li' + (x.zona ? ' data-mov-zona="' + esc(x.zona) + '" data-mov-vano="' + (x.vano || '') + '"' : ' class="sin"') + '><b><span>' + esc(x.nombre) +
+        '</span><span>' + movPal(x.paladas) + '</span></b><small>' + movViajes(x.viajes) + (x.zona ? '' : ' · sin ubicar en el mapa') + '</small></li>';
+    };
+    var todas = ord(R.lugares).concat(ord(R.sin)), resto = todas.slice(5);
+    h += R.viajes ? '<b>' + movPal(R.paladas) + '</b> · ' + movViajes(R.viajes) +
+      '<ul class="traza-lista">' + todas.slice(0, 5).map(fila).join('') + '</ul>' +
+      (resto.length ? '<details><summary>Ver las demás (' + resto.length + ')</summary><ul class="traza-lista">' + resto.map(fila).join('') + '</ul></details>' : '') : 'Nada en este periodo.';
+  }
+  var div = document.createElement('div');
+  div.className = 'mov-caja';
+  div.dataset.lugar = (zonaId || '') + '|' + (vano || '');
+  div.innerHTML = h + '<div class="traza-filtro">' + esc(movEtiqueta()) + '</div>';
+  Array.prototype.forEach.call(div.querySelectorAll('[data-mov-zona]'), function(li){
+    li.style.cursor = 'pointer';
+    li.onclick = function(){
+      SEL.zona = li.dataset.movZona; SEL.vano = li.dataset.movVano ? +li.dataset.movVano : null;
+      pintar(); if(SEL.vano) verPila(); else verZona();
+    };
+  });
+  return div;
+}
+function movInsertar(zonaId, vano){
+  var p = $m('mapaPanel');
+  if(!p || !movActiva()) return;
+  var div = movCaja(zonaId, vano);
+  if(!div) return;
+  /* Después de lo depositado: primero lo que entró, luego lo que salió. */
+  var ancla = p.querySelector('.traza-caja') || p.querySelector('.sub') || p.querySelector('h3');
+  if(ancla && ancla.parentNode === p) p.insertBefore(div, ancla.nextSibling); else p.appendChild(div);
+}
+/* Panel general cuando solo está encendida esta capa. */
+function movPanel(){
+  var p = $m('mapaPanel');
+  if(!p) return;
+  p.innerHTML = '<h3>Trazabilidad de material</h3>';
+  movInsertar('', null);
+}
+/* Llegaron datos o cambió el periodo: repinta el plano y solo su propia
+   caja, para no borrar lo que se esté escribiendo en el panel. */
+function movRefrescar(){
+  if(!movActiva()) return;
+  pintar();
+  var vieja = document.querySelector('#mapaPanel .mov-caja');
+  if(!vieja) return;
+  var l = vieja.dataset.lugar.split('|'), abierto = !!vieja.querySelector('details[open]');
+  var nueva = movCaja(l[0], l[1] ? +l[1] : null);
+  if(!nueva){ vieja.remove(); return; }
+  var d = nueva.querySelector('details'); if(d) d.open = abierto;
+  vieja.replaceWith(nueva);
+}
+window.mapaMovActualizar = function(){ try { if(M.dibujado) movRefrescar(); } catch(e) { console.warn('Viajes internos en el mapa:', e); } };
+function movTraer(){
+  if(typeof _cargarVintPreop === 'function' && Date.now() - _vintPreT > MAPA_AL_VOLVER_MS) _cargarVintPreop();
+}
+
 function verZona(){
   var z = zonaPorId(SEL.zona);
   var p = $m('mapaPanel');
@@ -45585,8 +45711,10 @@ async function guardarZonaPanel(){
 
 
 var _verZonaSinTraza = verZona, _verPilaSinTraza = verPila;
-verZona = function(){ _verZonaSinTraza(); try { trazaInsertar($m('mapaPanel'), SEL.zona, null); } catch(e) {} };
-verPila = function(){ _verPilaSinTraza(); try { trazaInsertar($m('mapaPanel'), SEL.zona, SEL.vano); } catch(e) {} };
+verZona = function(){ _verZonaSinTraza(); try { trazaInsertar($m('mapaPanel'), SEL.zona, null); } catch(e) {} try { movInsertar(SEL.zona, null); } catch(e) {} };
+verPila = function(){ _verPilaSinTraza(); try { trazaInsertar($m('mapaPanel'), SEL.zona, SEL.vano); } catch(e) {} try { movInsertar(SEL.zona, SEL.vano); } catch(e) {} };
+var _trazaPanelSinMov = trazaPanel;
+trazaPanel = function(){ _trazaPanelSinMov(); try { movInsertar('', null); } catch(e) {} };
 
 function verPila(){
   var z = zonaPorId(SEL.zona);
@@ -46935,7 +47063,17 @@ document.addEventListener('DOMContentLoaded', function(){
   var vt = $m('mapaVerTraza'); if(vt) vt.onchange = function(){
     pintar();
     if(vt.checked) trazaPanel();
+    else if(movActiva()) movPanel();
     else { var pp = $m('mapaPanel'); if(pp) pp.innerHTML = '<div class="mapa-vacio">Toca una zona del plano para ver qué hay y qué se hizo ahí.</div>'; }
+  };
+  var vm = $m('mapaVerMov'); if(vm) vm.onchange = function(){
+    pintar();
+    var caja = document.querySelector('#mapaPanel .mov-caja');
+    if(!vm.checked){ if(caja) caja.remove(); return; }
+    movTraer();
+    if(caja) return;
+    if(SEL.zona){ if(SEL.vano) verPila(); else verZona(); }
+    else if(trazaActiva()) trazaPanel(); else movPanel();
   };
 });
 
@@ -46949,7 +47087,7 @@ function refrescarMapaSiToca(minimo){
   if(Date.now() - (M.ultimaLectura || 0) < minimo) return;
   if(Date.now() - (M.ultimoIntento || 0) < minimo) return;   
   M.ultimoIntento = Date.now();
-  cargarMapa(true);
+  cargarMapa(true); movTraer();
 }
 function pintarFrescuraMapa(){
   var el = $m('mapaFresco');
@@ -46996,10 +47134,10 @@ window.mapaTrazaActualizar = function(){
     var vieja = p.querySelector('.traza-caja');
     if(vieja && vieja.parentNode) vieja.parentNode.removeChild(vieja);
     trazaInsertar(p, SEL.zona, SEL.vano);
-  } catch(e) {}
+  } catch(e) {} finally { window.mapaMovActualizar(); }
 };
 window.mapaActivar = function(){
-  cargarMapa(false); refrescarMapaSiToca(MAPA_AL_VOLVER_MS);
+  cargarMapa(false); refrescarMapaSiToca(MAPA_AL_VOLVER_MS); movTraer();
   if(trazaActiva()){ try { pintar(); if(!SEL.zona) trazaPanel(); } catch(e) {} }
 };
 })();
