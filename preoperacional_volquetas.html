@@ -753,6 +753,15 @@
   }
   .u-opt.on { border-color: var(--green-dark); background: var(--green-light); color: var(--green-dark); }
   .u-nota { font-size: 13px; color: var(--text-muted); margin-top: 6px; min-height: 1em; }
+  /* ══ VIAJES INTERNOS ══ */
+  #vi-espera { display: none; padding: 16px 18px; border-radius: 6px; background: var(--green-dark); color: #fff; font-size: 16px; font-weight: 600; }
+  #vi-espera.visible { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+  #vi-espera b { font-size: 26px; font-variant-numeric: tabular-nums; }
+  #panel-viajes .field { min-width: 0; }
+  #panel-viajes .field select, #panel-viajes .field input { width: 100%; min-height: 48px; font-size: 16px; text-overflow: ellipsis; }
+  #panel-viajes .field .file-input { display: none; }
+  #panel-viajes .btn-cam { min-height: 48px; padding: 12px 22px; font-size: 14px; }
+  #panel-viajes .btn-submit:disabled, #panel-viajes .btn-cam:disabled { opacity: .5; cursor: not-allowed; }
   /* ══ DOCUMENTOS POR PLACA ══ */
   .arch { display: flex; flex-direction: column; gap: 14px; }
   .carp-tab {
@@ -788,7 +797,8 @@
     background: var(--green-dark); color: #fff; font: 700 14px 'Barlow', sans-serif; cursor: pointer;
   }
   @media (max-width: 640px) {
-    .nav-tab { flex: 1 1 auto; padding: 16px 4px; text-align: center; letter-spacing: .03em; white-space: nowrap; }
+    .nav-tabs { display: grid; grid-template-columns: 1fr 1fr; }
+    .nav-tab { padding: 14px 4px; text-align: center; letter-spacing: .03em; white-space: nowrap; }
   }
   @media (prefers-reduced-motion: reduce) { .carp-cab svg { transition: none; } }
 
@@ -844,6 +854,7 @@
 <nav class="nav-tabs">
   <div class="nav-tab active" data-tab="preop"       onclick="switchTab('preop')">Nueva Inspección</div>
   <div class="nav-tab"        data-tab="combustible" onclick="switchTab('combustible')">Combustible</div>
+  <div class="nav-tab"        data-tab="viajes"      onclick="switchTab('viajes')">Viajes internos</div>
   <div class="nav-tab"        data-tab="documentos"  onclick="switchTab('documentos')">Documentos</div>
 </nav>
 
@@ -1086,6 +1097,60 @@
 
 </div><!-- /panel-combustible -->
 
+<!-- ════════ PANEL: VIAJES INTERNOS ════════ -->
+<div class="tab-panel" id="panel-viajes">
+  <div id="vi-espera" role="status"><span>Próximo viaje interno en</span><b id="vi-reloj"></b></div>
+  <div class="card">
+    <div class="card-header">
+      <div class="step-badge">1</div>
+      <div class="card-title">Volqueta</div>
+    </div>
+    <div class="card-body">
+      <div class="field-group">
+        <div class="field">
+          <label for="vi-placa">Placa <span>*</span></label>
+          <select id="vi-placa" onchange="viPlacasCoinciden(); viPintarEspera()"><option value="">Seleccione la placa…</option></select>
+        </div>
+        <div class="field">
+          <label for="vi-placa2">Confirme la placa <span>*</span></label>
+          <select id="vi-placa2" onchange="viPlacasCoinciden()"><option value="">Seleccione la placa…</option></select>
+        </div>
+      </div>
+      <div class="match-msg" id="vi-placa-msg"></div>
+      <div class="field" style="margin-top:14px">
+        <label for="vi-conductor">Conductor <span>*</span></label>
+        <input type="text" id="vi-conductor" readonly placeholder="Se completa con el usuario del PIN">
+      </div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-header">
+      <div class="step-badge">2</div>
+      <div class="card-title">Descargue</div>
+    </div>
+    <div class="card-body">
+      <div class="field">
+        <label for="vi-paladas">Paladas movilizadas <span>*</span></label>
+        <input type="text" id="vi-paladas" inputmode="numeric" autocomplete="off" maxlength="2" placeholder="Ej: 6"
+               oninput="this.value = this.value.replace(/\D/g, '')">
+      </div>
+      <div class="field" id="vi-foto-campo" style="margin-top:20px">
+        <label>Foto del descargue <span>*</span></label>
+        <div class="foto-controls">
+          <button type="button" class="btn-cam" id="vi-cam" onclick="abrirCamara('vi-foto-preview','viDescargue')">Tomar foto</button>
+          <input type="file" id="vi-foto" accept="image/*" capture="environment"
+                 onchange="onFotoCombustible(this,'vi-foto-preview','viDescargue')" class="file-input oculto">
+        </div>
+        <div id="vi-foto-preview" class="foto-preview"></div>
+      </div>
+      <div class="submit-row" style="margin-top:24px">
+        <button class="btn-reset" id="vi-limpiar" onclick="if (confirm('¿Limpiar el viaje interno?')) viLimpiar()">Limpiar</button>
+        <button class="btn-submit" id="vi-enviar" onclick="submitViajeInterno()">Registrar viaje</button>
+      </div>
+    </div>
+  </div>
+</div><!-- /panel-viajes -->
+
 <!-- ════════ PANEL: DOCUMENTOS ════════ -->
 <div class="tab-panel" id="panel-documentos">
   <div class="arch" id="archivo-placas" aria-live="polite"></div>
@@ -1115,7 +1180,7 @@ const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwq-8IIio1eJCjd
 //  (Apps Script de Control de Viajes, acción getTractores)
 // ════════════════════════════════════════════════════════════
 const TRACTORES_URL = 'https://script.google.com/macros/s/AKfycbzDdC-fBDhB5GQPEk9FfnH1uWc5YgOuu8pKBEpi87mg55-YCox6v_JR6IkUkWIw_Hq3Eg/exec?action=getTractores';
-const SELECTS_PLACA = ['placa', 'comb-placa'];
+const SELECTS_PLACA = ['placa', 'comb-placa', 'vi-placa', 'vi-placa2'];
 const CACHE_PLACAS  = 'placas_cache_v1';
 
 // Respaldo: solo se usa si el servicio no responde y no hay copia guardada
@@ -1580,7 +1645,7 @@ async function abrirCamara(previewId, key) {
        es una opción acá. */
     toastMsg('No se pudo abrir la cámara acá. Se abrirá la cámara del teléfono.', true);
     const campo = document.getElementById(
-      key === 'combTablero' ? 'comb-tablero' : key === 'combRecibo' ? 'comb-recibo'
+      key === 'combTablero' ? 'comb-tablero' : key === 'combRecibo' ? 'comb-recibo' : key === 'viDescargue' ? 'vi-foto'
       : (String(key).indexOf('mal_') === 0 ? 'malin-' + String(key).slice(4) : '')
     );
     if (campo) campo.click();
@@ -2051,6 +2116,8 @@ async function pinSubmit() {
         // El encargado del sistema se completa solo, igual que en el preoperacional
         const enc = document.getElementById('comb-encargado');
         if (enc) enc.value = json.nombre;
+        document.getElementById('vi-conductor').value = json.nombre;
+        viPintarEspera();
       }
     } else {
       document.getElementById('pin-error').textContent = json.error || 'PIN incorrecto';
@@ -2065,6 +2132,120 @@ async function pinSubmit() {
   loginEsperando(false);
   btn.disabled = false;
   btn.textContent = 'Ingresar';
+}
+
+// ════════════════════════════════════════════════════════════
+//  VIAJES INTERNOS — placa (dos veces), paladas y foto del descargue.
+//  Entre un viaje y otro pasan 5 minutos. Aquí se muestra el reloj; quien
+//  lo hace cumplir es el servicio, por placa y por conductor.
+//  Si el envío falla, el viaje queda en pantalla y se reintenta con el
+//  mismo ID: si ya había llegado, no se duplica.
+// ════════════════════════════════════════════════════════════
+const VI_ESPERA_MS = 5 * 60000;
+let viPendiente = null;   // { id, t } del viaje que se intentó enviar y no se confirmó
+let viEnviando = false, viTimer = null;
+let viUltimos = [];       // [{ quien, hasta }] placas y conductores en espera
+try { viUltimos = JSON.parse(localStorage.getItem('vi_espera_v1') || '[]') || []; } catch (e) {}
+
+function viNorm(t) { return String(t || '').trim().toUpperCase(); }
+
+function viEsperar(quienes, ms) {
+  const ahora = Date.now();
+  viUltimos = viUltimos.filter(x => x.hasta > ahora && quienes.indexOf(x.quien) < 0)
+    .concat(quienes.map(q => ({ quien: q, hasta: ahora + ms })));
+  try { localStorage.setItem('vi_espera_v1', JSON.stringify(viUltimos)); } catch (e) {}
+  viPintarEspera();
+}
+
+function viPintarEspera() {
+  clearTimeout(viTimer);
+  const mios = [viNorm(nombreUsuario), viNorm(document.getElementById('vi-placa').value)].filter(Boolean);
+  const falta = Math.min(VI_ESPERA_MS, viUltimos.filter(x => mios.indexOf(x.quien) > -1)
+    .reduce((m, x) => Math.max(m, x.hasta - Date.now()), 0));
+  const seg = Math.ceil(falta / 1000), espera = seg > 0 && !viPendiente;
+  document.getElementById('vi-espera').classList.toggle('visible', espera);
+  if (espera) document.getElementById('vi-reloj').textContent = Math.floor(seg / 60) + ':' + String(seg % 60).padStart(2, '0');
+  const btn = document.getElementById('vi-enviar');
+  btn.disabled = espera || viEnviando;
+  btn.textContent = viEnviando ? 'Enviando…' : viPendiente ? 'Reintentar envío' : 'Registrar viaje';
+  ['vi-placa', 'vi-placa2', 'vi-paladas', 'vi-cam', 'vi-limpiar'].forEach(id => {
+    document.getElementById(id).disabled = viEnviando || (!!viPendiente && id !== 'vi-limpiar');
+  });
+  if (espera) viTimer = setTimeout(viPintarEspera, 500);
+}
+
+function viPlacasCoinciden() {
+  const a = document.getElementById('vi-placa'), b = document.getElementById('vi-placa2');
+  const msg = document.getElementById('vi-placa-msg');
+  b.classList.remove('campo-nocoincide');
+  msg.className = 'match-msg'; msg.innerHTML = '';
+  if (!a.value || !b.value) return false;
+  const ok = a.value === b.value;
+  msg.className = 'match-msg ' + (ok ? 'ok' : 'bad');
+  msg.innerHTML = ok ? '<span class="match-ico">&#10003;</span>La placa coincide.'
+                     : '<span class="match-ico">!</span>Las placas no coinciden.';
+  b.classList.toggle('campo-nocoincide', !ok);
+  return ok;
+}
+
+function viLimpiar() {
+  ['vi-placa', 'vi-placa2', 'vi-paladas', 'vi-foto'].forEach(id => { document.getElementById(id).value = ''; });
+  document.getElementById('vi-foto-preview').innerHTML = '';
+  delete fotos.viDescargue;
+  viPendiente = null;
+  viPlacasCoinciden();
+  viPintarEspera();
+}
+
+async function submitViajeInterno() {
+  if (viEnviando) return;
+  const el = id => document.getElementById(id);
+  const placa = el('vi-placa').value, paladas = Number(el('vi-paladas').value);
+  if (!nombreUsuario) { toastMsg('No se pudo identificar al conductor. Vuelva a ingresar con su PIN.', true); return; }
+  if (!placa) { llevarAFalta(el('vi-placa'), 'Seleccione la placa.'); return; }
+  if (!el('vi-placa2').value) { llevarAFalta(el('vi-placa2'), 'Confirme la placa.'); return; }
+  if (!viPlacasCoinciden()) { llevarAFalta(el('vi-placa2'), 'Las placas no coinciden.'); return; }
+  if (!(paladas >= 1)) { llevarAFalta(el('vi-paladas'), 'Indique las paladas movilizadas.'); return; }
+  if (!fotos.viDescargue) { llevarAFalta(el('vi-foto-campo'), 'Tome la foto del descargue.'); return; }
+
+  const aviso = el('aviso-falta');
+  if (aviso) aviso.classList.remove('visible');
+  const viaje = viPendiente || { id: 'vd_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), t: Date.now() };
+  viEnviando = true; viPintarEspera();
+  const ctl = new AbortController(), reloj = setTimeout(() => ctl.abort(), 60000);
+  let d = null;
+  try {
+    const f = fotos.viDescargue;
+    const foto = await comprimirImagen('data:' + f.mime + ';base64,' + f.b64, 1280, 0.72);
+    const r = await fetch(APPS_SCRIPT_URL, {
+      method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, signal: ctl.signal,
+      body: JSON.stringify({ tipo: 'viaje_interno', id: viaje.id, placa: placa, placa2: el('vi-placa2').value, paladas: paladas,
+        conductor: nombreUsuario, foto: foto.split(',')[1], hace: Math.round((Date.now() - viaje.t) / 1000),
+        ubicacion: f.lat ? f.lat + ',' + f.lng : '' }),
+    });
+    d = await r.json();
+  } catch (e) { d = null; }
+  clearTimeout(reloj);
+  viEnviando = false;
+
+  if (d && d.status === 'ok' && d.id) {
+    viLimpiar();
+    viEsperar([viNorm(nombreUsuario), viNorm(placa)], viaje.t + VI_ESPERA_MS - Date.now());
+    toastMsg('Viaje interno registrado.');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  } else if (d && d.espera) {
+    viPendiente = null;      // no se guardó: se vuelve a registrar al terminar la espera
+    viEsperar([/^La placa/.test(d.msg) ? viNorm(placa) : viNorm(nombreUsuario)], d.espera * 1000);
+    toastMsg(d.msg, true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  } else if (d) {
+    viPendiente = null; viPintarEspera();
+    toastMsg(/desconocido/i.test(d.msg || '') ? 'El servicio del preoperacional no está actualizado. Informe al administrador.'
+                                              : (d.msg || 'No se pudo registrar el viaje.'), true);
+  } else {
+    viPendiente = viaje; viPintarEspera();
+    toastMsg('Sin conexión. El viaje no se ha confirmado: toque «Reintentar envío».', true);
+  }
 }
 
 // ── DOCUMENTOS POR PLACA ─────────────────────────────────────

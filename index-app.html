@@ -1369,6 +1369,12 @@ tr.voz-foco{box-shadow:none;background:var(--gold-l);outline:2px solid var(--gol
 
 #panel-vehiculos .fl-scroll{overflow-x:auto}
 #panel-vehiculos .fl-tabla{width:100%;border-collapse:collapse;font-size:13px}
+#panel-vehiculos .fl-vint-tot{font-size:15px;color:#3f4642;margin:0 0 12px}
+#panel-vehiculos .fl-vint-tot b{color:#15201a;font-variant-numeric:tabular-nums}
+#panel-vehiculos .fl-vint-det{margin-top:14px}
+#panel-vehiculos .fl-vint-det > summary{cursor:pointer;font-size:14px;font-weight:700;color:#1c5636;padding:10px 0}
+#panel-vehiculos table.fl-vint-t tr > :nth-child(n){text-align:left;display:table-cell}
+#panel-vehiculos table.fl-vint-t tr > :nth-child(4){text-align:right;font-variant-numeric:tabular-nums}
 #panel-vehiculos .fl-tabla th{text-align:left;padding:7px 9px;font-size:11.5px;font-weight:700;
   letter-spacing:.4px;text-transform:uppercase;color:#5b625e;border-bottom:1px solid #e5e7eb}
 #panel-vehiculos .fl-tabla td{padding:8px 9px;border-bottom:1px solid #f1f2f0;color:#15201a}
@@ -16669,6 +16675,7 @@ async function _cargarVehiculosImpl(forzar, silencioso) {
   if (cont && !_vehiculos.length) cont.innerHTML = '<div class="empty" style="padding:30px">Cargando vehículos...</div>';
   if (VEH_VISTA === 'flota' && !silencioso) renderFlotaSeguro();
   const viajesP = _cargarViajesInternosDatos(forzar);
+  _cargarVintPreop();
   if (forzar || !_gpsCargado) _cargarGps();
   const d = await fetchJSONTolerante(VEHICULOS_API, { method:'POST', redirect:'follow', headers:{'Content-Type':'text/plain;charset=utf-8'},
     body: JSON.stringify({ accion:'listarVehiculos' }) });
@@ -16947,6 +16954,55 @@ function _flotaToneladas(){
   });
   return Object.keys(porPlaca).map(function(k){ return porPlaca[k]; })
     .sort(function(a, b){ return b.kg - a.kg; });
+}
+
+const PREOP_API = 'https://script.google.com/macros/s/AKfycbwq-8IIio1eJCjdyqgsXkZd1vNlHDClJM9uOPBUq_ztwYmjOwrQspnYxivnKI-D6o1zuw/exec';
+var _vintPre = [];
+async function _cargarVintPreop(){
+  try {
+    const d = await fetchJSONTolerante(PREOP_API + '?action=viajesInternos', { redirect:'follow' });
+    if (d && Array.isArray(d.viajes)) { _vintPre = d.viajes; _flVintPintar(); }
+  } catch (e) { console.error('viajes internos del preoperacional:', e); }
+}
+function _flVintHTML(){
+  var lista = _vintPre.filter(function(v){ return v.fs && _flPeriodoOk(v.fs, v.fs); });
+  var por = {};
+  lista.forEach(function(v){
+    var pl = String(v.placa || '').trim().toUpperCase();
+    var o = por[pl] || (por[pl] = { placa: pl, viajes: 0, paladas: 0 });
+    o.viajes++; o.paladas += Number(v.paladas) || 0;
+  });
+  var filas = Object.keys(por).map(function(k){ return por[k]; })
+    .sort(function(a, b){ return b.viajes - a.viajes || b.paladas - a.paladas; });
+  var maxP = filas.reduce(function(m, x){ return Math.max(m, x.paladas); }, 0);
+  var totP = filas.reduce(function(s, x){ return s + x.paladas; }, 0);
+  var pal = function(n){ return fmt(n) + (n === 1 ? ' palada' : ' paladas'); };
+  var ult = lista.slice().sort(function(a, b){ return (b.fs + b.hs).localeCompare(a.fs + a.hs); }).slice(0, 15);
+  return '<div class="fl-card">' +
+    '<div class="fl-tit">Viajes internos por vehículo</div>' +
+    (filas.length ? '<div class="fl-vint-tot"><b>' + fmt(lista.length) + '</b> ' + (lista.length === 1 ? 'viaje' : 'viajes') +
+      (totP ? ' · <b>' + fmt(totP) + '</b> ' + (totP === 1 ? 'palada' : 'paladas') : '') + '</div>' : '') +
+    _flBarrasCli(filas.slice(0, 10).map(function(x){
+      return { etiqueta: x.placa, valor: x.viajes, foto: true, conductor: _flConductorDe(x.placa),
+               sec: x.paladas ? { valor: x.paladas, max: maxP, color: '#8b6914', texto: pal(x.paladas) } : null };
+    }), filas.length ? filas[0].viajes : 0, '#1c5636', function(n){ return fmt(n); }) +
+    (ult.length ? '<details class="fl-vint-det"><summary>Últimos viajes internos</summary><div class="fl-scroll">' +
+      '<table class="fl-tabla fl-vint-t"><thead><tr><th>Fecha</th><th>Placa</th><th>Conductor</th><th>Paladas</th><th>Foto</th></tr></thead><tbody>' +
+      ult.map(function(v){
+        return '<tr><td>' + _flEsc(_fmtFechaVeh(v.fs)) + ' <em>' + _flEsc(v.hs || '') + '</em></td>' +
+          '<td>' + _flEsc(v.placa) + '</td><td>' + _flEsc(v.conductor || '') + '</td>' +
+          '<td>' + (v.paladas ? fmt(v.paladas) : '—') + '</td>' +
+          '<td class="fl-foto">' + _fotoComb(v.foto, v.placa + ' · viaje interno') + '</td></tr>';
+      }).join('') + '</tbody></table></div></details>' : '') +
+  '</div>';
+}
+function _flVintPintar(){
+  var caja = document.getElementById('fl-vint-caja');
+  if (!caja) return;
+  var abierto = !!caja.querySelector('details[open]');
+  caja.innerHTML = _flVintHTML();
+  var det = caja.querySelector('details');
+  if (det) det.open = abierto;
 }
 
 function _flotaOperacionesHoy(){
@@ -18785,7 +18841,8 @@ function renderFlota(){
         '<div class="fl-tit">Viajes por vehículo</div>' +
         _flBarrasCli(topViajes, maxViajes, 'var(--blue)', viajesF) +
       '</div>' +
-    '</div>') +
+    '</div>' +
+    '<div id="fl-vint-caja">' + _flVintHTML() + '</div>') +
 
     (window.hxOperacionHTML ? window.hxOperacionHTML() : '') +
 
